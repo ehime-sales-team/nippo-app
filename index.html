@@ -442,3 +442,1461 @@
       border-radius: 16px;
       overflow: hidden;
       box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .map-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      background: #f8fafc;
+      border-bottom: 1px solid #e2e8f0;
+      flex-wrap: wrap;
+    }
+    .map-hint {
+      font-size: 12px;
+      font-weight: 700;
+      color: #475569;
+    }
+    .map-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn-map-ctrl {
+      padding: 5px 10px;
+      font-size: 12px;
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      color: #334155;
+      font-weight: 600;
+    }
+    .btn-map-png {
+      padding: 5px 11px;
+      font-size: 12px;
+      font-weight: 700;
+      background: #4f46e5;
+      color: #ffffff;
+      border-radius: 8px;
+    }
+    .map-stage {
+      width: 100%;
+      height: 380px;
+      touch-action: none;
+      overflow: hidden;
+      background: rgba(248, 250, 252, 0.6);
+      cursor: grab;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    .map-stage:active { cursor: grabbing; }
+    .map-svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* タスク＆アクション一覧 */
+    .section-heading {
+      margin: 0 0 12px;
+      font-size: 14px;
+      font-weight: 700;
+      color: #1e293b;
+    }
+    .item-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .task-item {
+      padding: 12px;
+      border-radius: 12px;
+      background: rgba(255, 251, 235, 0.75);
+      border: 1px solid #fde68a;
+    }
+    .task-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    .badge-priority {
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      color: #ffffff;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .badge-high { background: #e11d48; }
+    .badge-mid { background: #d97706; }
+    .task-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: #1e293b;
+      line-height: 1.45;
+    }
+    .task-sub {
+      margin: 0;
+      font-size: 11px;
+      color: #475569;
+      line-height: 1.45;
+    }
+    .action-item {
+      padding: 12px;
+      border-radius: 12px;
+      background: rgba(236, 253, 245, 0.75);
+      border: 1px solid #a7f3d0;
+    }
+    .action-timing {
+      font-size: 11px;
+      font-weight: 700;
+      color: #047857;
+      margin-bottom: 3px;
+    }
+
+    /* 下部固定ボトムナビゲーション */
+    .bottom-nav {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 30;
+      background: #ffffff;
+      border-top: 1px solid #e2e8f0;
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    .nav-grid {
+      max-width: 672px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+    }
+    .nav-btn {
+      position: relative;
+      padding: 10px 4px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 700;
+      color: #94a3b8;
+    }
+    .nav-btn.active { color: #4f46e5; }
+    .nav-icon { font-size: 18px; line-height: 1; }
+    .nav-label { margin-top: 4px; }
+    .nav-badge {
+      position: absolute;
+      top: 6px;
+      right: calc(50% - 22px);
+      background: #f59e0b;
+      color: #ffffff;
+      font-size: 10px;
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 9999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+    }
+
+    .space-y > * + * { margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ヘッダー（HTML直書きのため0.1秒で即表示） -->
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="brand">
+          <div class="brand-icon">日</div>
+          <div>
+            <h1 class="brand-title">AI音声日報メーカー</h1>
+            <p class="brand-sub">話すだけで要約・タスク・Googleドライブ保存</p>
+          </div>
+        </div>
+        <button type="button" id="btnSettingsToggle" class="btn-settings">⚙️ 設定</button>
+      </div>
+    </header>
+
+    <!-- トースト通知 -->
+    <div id="toastEl" class="toast hidden"></div>
+
+    <!-- クライアントID設定パネル -->
+    <div id="settingsPanel" class="container settings-wrap hidden">
+      <div class="settings-card">
+        <div class="settings-head">
+          <span class="settings-title">Google OAuth クライアントID設定</span>
+          <button type="button" id="btnSettingsClose" class="settings-close">閉じる ✕</button>
+        </div>
+        <input
+          type="text"
+          id="inputClientId"
+          class="input-amber"
+          placeholder="xxxx.apps.googleusercontent.com"
+          autocomplete="off"
+        />
+        <p class="settings-note">
+          ※管理者が index.html 内の <code>EMBEDDED_GOOGLE_CLIENT_ID</code> に書き込んで公開すれば、この設定欄は自動で非表示になります。
+        </p>
+      </div>
+    </div>
+
+    <!-- メインコンテンツ -->
+    <main class="container main-area">
+      <!-- タブ1：音声入力 -->
+      <section id="pane-input" class="tab-pane">
+        <div class="card card-center">
+          <p class="mic-guide">
+            今日訪問したお客様・商談結果・残っている宿題をそのまま話してください
+          </p>
+
+          <button type="button" id="btnMic" class="mic-btn">
+            <span id="micEmoji" class="mic-emoji">🎤</span>
+            <span id="micLabel" class="mic-label">タップで話す</span>
+          </button>
+
+          <div id="waveIndicator" class="wave-wrap hidden">
+            <span class="wave-bar" style="animation-delay: 0s;"></span>
+            <span class="wave-bar" style="animation-delay: 0.15s;"></span>
+            <span class="wave-bar" style="animation-delay: 0.3s;"></span>
+            <span class="wave-bar" style="animation-delay: 0.45s;"></span>
+            <span class="wave-bar" style="animation-delay: 0.2s;"></span>
+            <span class="wave-text">音声認識中（自動継続モード）…</span>
+          </div>
+
+          <div id="interimBox" class="interim-box hidden"></div>
+          <p id="micSubHint" class="mic-subhint">※少し考え込んでも「停止する」を押すまで録音を継続します</p>
+        </div>
+
+        <div class="card space-y">
+          <div class="row-between">
+            <label for="inputRawText" class="field-label">音声テキスト（手直し・追記もOK）</label>
+            <div class="text-actions">
+              <button type="button" id="btnSample" class="link-indigo">サンプル入力</button>
+              <button type="button" id="btnClearInput" class="link-muted hidden">クリア</button>
+            </div>
+          </div>
+          <textarea
+            id="inputRawText"
+            rows="6"
+            class="textarea-std"
+            placeholder="マイクで話した内容がここに入ります。直接キーボードやスマホの音声入力で打ってもOKです。"
+          ></textarea>
+          <button type="button" id="btnGenerate" class="btn-primary">
+            ✨ 要約・タスク・日報ドキュメントを生成する
+          </button>
+        </div>
+      </section>
+
+      <!-- タブ2：日報文書＆Googleドライブ保存 -->
+      <section id="pane-doc" class="tab-pane hidden">
+        <div id="docEmpty" class="card empty-card">
+          <p class="empty-text">まだ日報が生成されていません</p>
+          <button type="button" id="btnBackToInput" class="btn-small-indigo">音声入力へ戻る</button>
+        </div>
+
+        <div id="docContent" class="tab-pane hidden">
+          <!-- Googleドライブ保存カード -->
+          <div class="card space-y">
+            <button type="button" id="btnSaveDrive" class="btn-drive">
+              <span>📁</span>
+              <span id="driveBtnLabel">Googleドライブ（日報生成）に保存</span>
+            </button>
+
+            <div id="driveSaveInfoBox" class="drive-info hidden">
+              <div id="driveSaveHeading" class="drive-info-title"></div>
+              <div>登録タイトル：<span id="driveSaveTitle" class="drive-info-mono"></span></div>
+              <a id="driveSaveLink" href="#" target="_blank" rel="noreferrer" class="drive-link hidden">
+                Googleドキュメントを開く ↗
+              </a>
+            </div>
+
+            <div class="grid-2">
+              <button type="button" id="btnNativeShare" class="btn-dark">📤 アプリで共有・送信</button>
+              <button type="button" id="btnCopyDoc" class="btn-outline">📋 テキスト全文コピー</button>
+            </div>
+          </div>
+
+          <!-- 訪問先・面談者・目的入力＆テキストドキュメント編集欄 -->
+          <div class="card">
+            <div class="meta-inputs">
+              <div class="meta-group">
+                <label for="inputVisitTarget" class="field-label">訪問先（任意）</label>
+                <input
+                  type="text"
+                  id="inputVisitTarget"
+                  class="input-std"
+                  placeholder="例：株式会社四国商事"
+                />
+              </div>
+              <div class="meta-group">
+                <label for="inputInterviewer" class="field-label">面談者（任意）</label>
+                <input
+                  type="text"
+                  id="inputInterviewer"
+                  class="input-std"
+                  placeholder="例：営業部 佐藤課長"
+                />
+              </div>
+              <div class="meta-group">
+                <label for="inputPurpose" class="field-label">目的（任意）</label>
+                <input
+                  type="text"
+                  id="inputPurpose"
+                  class="input-std"
+                  placeholder="例：新システム導入の初回提案・ヒアリング"
+                />
+              </div>
+            </div>
+
+            <div class="space-y">
+              <div class="row-between">
+                <span class="field-label">出力ドキュメント（直接編集可能）</span>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="chkMermaid" />
+                  <span>Mermaid記法を含める</span>
+                </label>
+              </div>
+              <textarea id="textareaDoc" rows="15" class="textarea-std textarea-mono"></textarea>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- タブ3：マインドマップ -->
+      <section id="pane-map" class="tab-pane hidden">
+        <div id="mapEmpty" class="card empty-card">
+          <p class="empty-text">先に音声入力から日報を生成してください</p>
+        </div>
+
+        <div id="mapContent" class="map-card hidden">
+          <div class="map-toolbar">
+            <span class="map-hint">ピンチ拡大・スワイプ移動対応</span>
+            <div class="map-controls">
+              <button type="button" id="btnZoomOut" class="btn-map-ctrl">－</button>
+              <button type="button" id="btnZoomReset" class="btn-map-ctrl">リセット</button>
+              <button type="button" id="btnZoomIn" class="btn-map-ctrl">＋</button>
+              <button type="button" id="btnDownloadPng" class="btn-map-png">PNG保存</button>
+            </div>
+          </div>
+          <div id="mapStage" class="map-stage">
+            <svg id="mindmapSvg" xmlns="[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)" viewBox="0 0 820 480" class="map-svg">
+              <g id="mindmapGroup"></g>
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      <!-- タブ4：未完了タスク＆次アクション -->
+      <section id="pane-tasks" class="tab-pane hidden">
+        <div id="tasksEmpty" class="card empty-card">
+          <p class="empty-text">先に音声入力から日報を生成してください</p>
+        </div>
+
+        <div id="tasksContent" class="tab-pane hidden">
+          <div class="card">
+            <h2 class="section-heading">📌 抽出された未完了タスク</h2>
+            <div id="tasksList" class="item-stack"></div>
+          </div>
+          <div class="card">
+            <h2 class="section-heading">🚀 次のアクション提案</h2>
+            <div id="actionsList" class="item-stack"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- スマホ向け下部固定ボトムナビゲーション -->
+    <nav class="bottom-nav">
+      <div class="nav-grid">
+        <button type="button" class="nav-btn active" data-tab="input">
+          <span class="nav-icon">🎤</span>
+          <span class="nav-label">音声入力</span>
+        </button>
+        <button type="button" class="nav-btn" data-tab="doc">
+          <span class="nav-icon">📄</span>
+          <span class="nav-label">日報文書</span>
+        </button>
+        <button type="button" class="nav-btn" data-tab="map">
+          <span class="nav-icon">🗺️</span>
+          <span class="nav-label">マップ図</span>
+        </button>
+        <button type="button" class="nav-btn" data-tab="tasks">
+          <span class="nav-icon">✅</span>
+          <span class="nav-label">タスク要点</span>
+          <span id="navTasksBadge" class="nav-badge hidden">0</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- 外部フレームワーク不使用・ネイティブJavaScript（変換待ちゼロで即実行） -->
+  <script>
+    (function () {
+      'use strict';
+
+      // ★ Google Cloudで発行したクライアントIDをここに貼り付けると、全メンバー初期設定不要になります
+      var EMBEDDED_GOOGLE_CLIENT_ID = '';
+      var DRIVE_FOLDER_NAME = '日報生成';
+
+      // アプリ状態
+      var state = {
+        activeTab: 'input',
+        isRecording: false,
+        shouldKeepRecording: false, // スマホの無音タイムアウト時に自動再開するためのフラグ
+        interimText: '',
+        result: null,
+        visitTarget: '',
+        interviewer: '',
+        purpose: '',
+        docText: '',
+        includeMermaid: false,
+        clientId: '',
+        savingDrive: false,
+        mapTransform: { x: 0, y: 0, scale: 1 }
+      };
+
+      var tokenCache = { accessToken: null, expiresAt: 0 };
+      var recognition = null;
+      var restartTimer = null;
+      var lastDeliveredChunk = '';
+      var lastDeliveredAt = 0;
+      var wakeLockObj = null;
+      var toastTimer = null;
+
+      // DOM要素参照
+      var el = {
+        btnSettingsToggle: document.getElementById('btnSettingsToggle'),
+        settingsPanel: document.getElementById('settingsPanel'),
+        btnSettingsClose: document.getElementById('btnSettingsClose'),
+        inputClientId: document.getElementById('inputClientId'),
+        toastEl: document.getElementById('toastEl'),
+
+        btnMic: document.getElementById('btnMic'),
+        micEmoji: document.getElementById('micEmoji'),
+        micLabel: document.getElementById('micLabel'),
+        waveIndicator: document.getElementById('waveIndicator'),
+        interimBox: document.getElementById('interimBox'),
+        inputRawText: document.getElementById('inputRawText'),
+        btnSample: document.getElementById('btnSample'),
+        btnClearInput: document.getElementById('btnClearInput'),
+        btnGenerate: document.getElementById('btnGenerate'),
+
+        docEmpty: document.getElementById('docEmpty'),
+        docContent: document.getElementById('docContent'),
+        btnBackToInput: document.getElementById('btnBackToInput'),
+        btnSaveDrive: document.getElementById('btnSaveDrive'),
+        driveBtnLabel: document.getElementById('driveBtnLabel'),
+        driveSaveInfoBox: document.getElementById('driveSaveInfoBox'),
+        driveSaveHeading: document.getElementById('driveSaveHeading'),
+        driveSaveTitle: document.getElementById('driveSaveTitle'),
+        driveSaveLink: document.getElementById('driveSaveLink'),
+        btnNativeShare: document.getElementById('btnNativeShare'),
+        btnCopyDoc: document.getElementById('btnCopyDoc'),
+        inputVisitTarget: document.getElementById('inputVisitTarget'),
+        inputInterviewer: document.getElementById('inputInterviewer'),
+        inputPurpose: document.getElementById('inputPurpose'),
+        chkMermaid: document.getElementById('chkMermaid'),
+        textareaDoc: document.getElementById('textareaDoc'),
+
+        mapEmpty: document.getElementById('mapEmpty'),
+        mapContent: document.getElementById('mapContent'),
+        btnZoomOut: document.getElementById('btnZoomOut'),
+        btnZoomReset: document.getElementById('btnZoomReset'),
+        btnZoomIn: document.getElementById('btnZoomIn'),
+        btnDownloadPng: document.getElementById('btnDownloadPng'),
+        mapStage: document.getElementById('mapStage'),
+        mindmapSvg: document.getElementById('mindmapSvg'),
+        mindmapGroup: document.getElementById('mindmapGroup'),
+
+        tasksEmpty: document.getElementById('tasksEmpty'),
+        tasksContent: document.getElementById('tasksContent'),
+        tasksList: document.getElementById('tasksList'),
+        actionsList: document.getElementById('actionsList'),
+        navTasksBadge: document.getElementById('navTasksBadge'),
+        navButtons: document.querySelectorAll('.nav-btn')
+      };
+
+      function safeGetStorage(key) {
+        try {
+          return window.localStorage ? (window.localStorage.getItem(key) || '') : '';
+        } catch (_) {
+          return '';
+        }
+      }
+
+      function safeSetStorage(key, val) {
+        try {
+          if (window.localStorage) {
+            window.localStorage.setItem(key, val);
+          }
+        } catch (_) {}
+      }
+
+      function showToast(msg) {
+        if (toastTimer) clearTimeout(toastTimer);
+        el.toastEl.textContent = msg;
+        el.toastEl.classList.remove('hidden');
+        toastTimer = setTimeout(function () {
+          el.toastEl.classList.add('hidden');
+        }, 3200);
+      }
+
+      function copyTextSafely(text, onSuccess, onError) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(onSuccess).catch(function () {
+            fallbackCopy(text, onSuccess, onError);
+          });
+        } else {
+          fallbackCopy(text, onSuccess, onError);
+        }
+      }
+
+      function fallbackCopy(text, onSuccess, onError) {
+        try {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          if (onSuccess) onSuccess();
+        } catch (_) {
+          if (onError) onError();
+        }
+      }
+
+      function formatDateTimeTitle(date) {
+        var d = date || new Date();
+        function pad(n) { return String(n).padStart(2, '0'); }
+        return (
+          d.getFullYear() + '-' +
+          pad(d.getMonth() + 1) + '-' +
+          pad(d.getDate()) + ' ' +
+          pad(d.getHours()) + ':' +
+          pad(d.getMinutes()) + ':' +
+          pad(d.getSeconds())
+        );
+      }
+
+      function escapeHtml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      // 音声テキストからの自動構造化エンジン（ルールベース解析）
+      function analyzeReportText(rawText) {
+        var cleaned = String(rawText || '').replace(/\r\n/g, '\n').trim();
+        if (!cleaned) return null;
+
+        var sentences = cleaned
+          .split(/[。！？\n]+/)
+          .map(function (s) { return s.trim(); })
+          .filter(function (s) { return s.length > 2; });
+
+        // 1. 要約抽出
+        var summaryPoints = sentences.slice(0, 4).map(function (s) {
+          return s.length > 65 ? s.slice(0, 65) + '…' : s;
+        });
+        if (sentences.length > 4) {
+          summaryPoints.push('その他、計' + sentences.length + '項目の業務報告・連絡事項を記録');
+        }
+
+        // 2. 未完了タスク抽出
+        var taskKeywords = ['未完', 'まだ', '途中', '明日', '来週', '残って', '宿題', '確認中', '待ち', '予定', '必要', '作成する', '送る', '連絡する', '調整', '見積', '再訪', '対応'];
+        var highKeywords = ['至急', '今日中', '明日', '見積', 'クレーム', '期限', '急ぎ'];
+        var tasks = [];
+
+        sentences.forEach(function (s) {
+          var hasTaskKw = taskKeywords.some(function (kw) { return s.indexOf(kw) !== -1; });
+          if (hasTaskKw) {
+            var isHigh = highKeywords.some(function (k) { return s.indexOf(k) !== -1; });
+            tasks.push({
+              title: s,
+              priority: isHigh ? '高' : '中',
+              reason: isHigh ? '期限または顧客対応に関わる優先事項' : '継続フォローが必要な未完了項目'
+            });
+          }
+        });
+
+        if (tasks.length === 0) {
+          tasks.push({
+            title: '本日の報告内容に関する上長・関係者への共有確認',
+            priority: '中',
+            reason: '明示的な残タスク表現がないため標準フォロー項目を設定'
+          });
+        }
+
+        // 3. 次のアクション提案
+        var actions = tasks.slice(0, 3).map(function (t, idx) {
+          if (t.title.indexOf('見積') !== -1 || t.title.indexOf('提案') !== -1) {
+            return {
+              action: '見積・提案資料のドラフト作成と社内確認（対象：' + t.title.slice(0, 22) + '…）',
+              timing: '翌営業日 午前中',
+              aim: '顧客の温度感が高いうちにスピード回答するため'
+            };
+          }
+          if (t.title.indexOf('確認') !== -1 || t.title.indexOf('待ち') !== -1 || t.title.indexOf('調整') !== -1) {
+            return {
+              action: '先方・関係部署へのリマインド連絡と日程確定（対象：' + t.title.slice(0, 22) + '…）',
+              timing: '翌営業日 15:00まで',
+              aim: 'ボール持ち状態の長期化による案件停滞を防ぐため'
+            };
+          }
+          return {
+            action: '「' + t.title.slice(0, 26) + (t.title.length > 26 ? '…' : '') + '」の実行時間をカレンダーにブロック',
+            timing: idx === 0 ? '翌営業日 朝一番' : '今週中',
+            aim: '未完了タスクの抜け漏れを防止し確実に完了させるため'
+          };
+        });
+
+        // 4. マインドマップ構造
+        var todayLabel = new Date().toLocaleDateString('ja-JP', { month: 'short', day: 'numeric' }) + ' 日報';
+        var mindmap = {
+          root: todayLabel,
+          branches: [
+            {
+              label: '実施・報告要約',
+              color: '#2563eb',
+              items: summaryPoints.slice(0, 3).map(function (s) { return s.length > 24 ? s.slice(0, 24) + '…' : s; })
+            },
+            {
+              label: '未完了タスク',
+              color: '#d97706',
+              items: tasks.slice(0, 3).map(function (t) { return '[' + t.priority + '] ' + (t.title.length > 20 ? t.title.slice(0, 20) + '…' : t.title); })
+            },
+            {
+              label: '次のアクション',
+              color: '#059669',
+              items: actions.slice(0, 3).map(function (a) { return a.timing + '：' + (a.action.length > 18 ? a.action.slice(0, 18) + '…' : a.action); })
+            }
+          ]
+        };
+
+        return { summaryPoints: summaryPoints, tasks: tasks, actions: actions, mindmap: mindmap, rawText: cleaned };
+      }
+
+      function buildTextTree(mindmap) {
+        if (!mindmap) return '';
+        var out = '【' + mindmap.root + '】\n';
+        mindmap.branches.forEach(function (b, bIdx) {
+          var isLastBranch = bIdx === mindmap.branches.length - 1;
+          out += (isLastBranch ? '└── ' : '├── ') + b.label + '\n';
+          b.items.forEach(function (item, iIdx) {
+            var prefix = isLastBranch ? '    ' : '│   ';
+            var leaf = iIdx === b.items.length - 1 ? '└── ' : '├── ';
+            out += prefix + leaf + item + '\n';
+          });
+        });
+        return out.replace(/\s+$/, '');
+      }
+
+      function buildMermaidCode(mindmap) {
+        if (!mindmap) return '';
+        function safe(str) { return String(str).replace(/[()[\]"]/g, ' '); }
+        var lines = ['mindmap', '  root((' + safe(mindmap.root) + '))'];
+        mindmap.branches.forEach(function (b) {
+          lines.push('    ' + safe(b.label));
+          b.items.forEach(function (item) {
+            lines.push('      ' + safe(item));
+          });
+        });
+        return lines.join('\n');
+      }
+
+      function sanitizeSingleLine(val) {
+        return String(val || '').replace(/[\r\n]+/g, ' ');
+      }
+
+      function buildDocumentText(result, includeMermaid, visitTarget, interviewer, purpose) {
+        if (!result) return '';
+        var nowStr = formatDateTimeTitle();
+        var codeFence = '\x60\x60\x60';
+        var doc = '====================================\n';
+        doc += '業務日報（作成日時：' + nowStr + '）\n';
+        doc += '====================================\n';
+        doc += '訪問先：' + sanitizeSingleLine(visitTarget).trim() + '\n';
+        doc += '面談者：' + sanitizeSingleLine(interviewer).trim() + '\n';
+        doc += '目的：' + sanitizeSingleLine(purpose).trim() + '\n\n';
+
+        doc += '■ 1. 本日の業務要約\n';
+        result.summaryPoints.forEach(function (p) { doc += '・' + p + '\n'; });
+
+        doc += '\n■ 2. 未完了タスク一覧\n';
+        result.tasks.forEach(function (t, i) {
+          doc += (i + 1) + '. 【優先度：' + t.priority + '】' + t.title + '\n   └ 補足：' + t.reason + '\n';
+        });
+
+        doc += '\n■ 3. 次のアクション提案\n';
+        result.actions.forEach(function (a, i) {
+          doc += (i + 1) + '. [' + a.timing + '] ' + a.action + '\n   └ 狙い：' + a.aim + '\n';
+        });
+
+        doc += '\n■ 4. マインドマップ（テキストツリー）\n';
+        doc += buildTextTree(result.mindmap) + '\n';
+
+        if (includeMermaid) {
+          doc += '\n■ 5. マインドマップ（Mermaid記法）\n' + codeFence + 'mermaid\n' + buildMermaidCode(result.mindmap) + '\n' + codeFence + '\n';
+        }
+
+        doc += '\n------------------------------------\n';
+        doc += '【音声入力メモ原文】\n' + result.rawText + '\n';
+        return doc;
+      }
+
+      // 訪問先・面談者・目的の入力値を出力ドキュメント内のヘッダー行と同期する（本文の手動編集を維持）
+      function syncHeaderFieldsInDocText(currentText, nextVisit, nextInterviewer, nextPurpose, trimValues) {
+        if (!currentText) return currentText;
+        var vStr = trimValues ? sanitizeSingleLine(nextVisit).trim() : sanitizeSingleLine(nextVisit);
+        var iStr = trimValues ? sanitizeSingleLine(nextInterviewer).trim() : sanitizeSingleLine(nextInterviewer);
+        var pStr = trimValues ? sanitizeSingleLine(nextPurpose).trim() : sanitizeSingleLine(nextPurpose);
+
+        var visitLine = '訪問先：' + vStr;
+        var interviewerLine = '面談者：' + iStr;
+        var purposeLine = '目的：' + pStr;
+
+        var updated = currentText;
+
+        // 1. 訪問先
+        if (/^訪問先：.*$/m.test(updated)) {
+          updated = updated.replace(/^訪問先：.*$/m, function () { return visitLine; });
+        } else if (/^面談者：.*$/m.test(updated)) {
+          updated = updated.replace(/^面談者：.*$/m, function (m) { return visitLine + '\n' + m; });
+        } else if (/^目的：.*$/m.test(updated)) {
+          updated = updated.replace(/^目的：.*$/m, function (m) { return visitLine + '\n' + m; });
+        } else {
+          updated = visitLine + '\n' + updated;
+        }
+
+        // 2. 面談者
+        if (/^面談者：.*$/m.test(updated)) {
+          updated = updated.replace(/^面談者：.*$/m, function () { return interviewerLine; });
+        } else if (/^訪問先：.*$/m.test(updated)) {
+          updated = updated.replace(/^訪問先：.*$/m, function (m) { return m + '\n' + interviewerLine; });
+        } else {
+          updated = interviewerLine + '\n' + updated;
+        }
+
+        // 3. 目的
+        if (/^目的：.*$/m.test(updated)) {
+          updated = updated.replace(/^目的：.*$/m, function () { return purposeLine; });
+        } else if (/^面談者：.*$/m.test(updated)) {
+          updated = updated.replace(/^面談者：.*$/m, function (m) { return m + '\n' + purposeLine; });
+        } else if (/^訪問先：.*$/m.test(updated)) {
+          updated = updated.replace(/^訪問先：.*$/m, function (m) { return m + '\n' + purposeLine; });
+        } else {
+          updated = purposeLine + '\n' + updated;
+        }
+
+        return updated;
+      }
+
+      function getExportDocumentText() {
+        return syncHeaderFieldsInDocText(state.docText, state.visitTarget, state.interviewer, state.purpose, true);
+      }
+
+      // Wake Lock 制御
+      function requestWakeLock() {
+        try {
+          if ('wakeLock' in navigator && navigator.wakeLock.request) {
+            navigator.wakeLock.request('screen').then(function (wl) {
+              wakeLockObj = wl;
+            }).catch(function () {});
+          }
+        } catch (_) {}
+      }
+
+      function releaseWakeLock() {
+        if (wakeLockObj) {
+          try { wakeLockObj.release().catch(function () {}); } catch (_) {}
+          wakeLockObj = null;
+        }
+      }
+
+      // 画面更新ヘルパー
+      function switchTab(tabId) {
+        state.activeTab = tabId;
+        ['input', 'doc', 'map', 'tasks'].forEach(function (id) {
+          var pane = document.getElementById('pane-' + id);
+          if (pane) pane.classList.toggle('hidden', id !== tabId);
+        });
+        el.navButtons.forEach(function (btn) {
+          btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
+        });
+      }
+
+      function updateRecordingUI() {
+        if (state.isRecording) {
+          el.btnMic.classList.add('recording');
+          el.micEmoji.textContent = '⏹';
+          el.micLabel.textContent = '停止する';
+          el.waveIndicator.classList.remove('hidden');
+        } else {
+          el.btnMic.classList.remove('recording');
+          el.micEmoji.textContent = '🎤';
+          el.micLabel.textContent = 'タップで話す';
+          el.waveIndicator.classList.add('hidden');
+        }
+      }
+
+      function updateInterimUI() {
+        if (state.interimText) {
+          el.interimBox.textContent = '聞き取り中：' + state.interimText;
+          el.interimBox.classList.remove('hidden');
+        } else {
+          el.interimBox.textContent = '';
+          el.interimBox.classList.add('hidden');
+        }
+      }
+
+      function updateClearBtnUI() {
+        el.btnClearInput.classList.toggle('hidden', !el.inputRawText.value);
+      }
+
+      function appendRawTextChunk(text) {
+        var chunk = String(text || '').trim();
+        if (!chunk) return;
+        // Android Chrome等の再開境界で同一フレーズが短時間に二重送信される現象をガード
+        var now = Date.now();
+        if (chunk === lastDeliveredChunk && (now - lastDeliveredAt) < 1800) {
+          return;
+        }
+        lastDeliveredChunk = chunk;
+        lastDeliveredAt = now;
+
+        var formatted = /[。！？]$/.test(chunk) ? chunk : (chunk + '。');
+        var prev = el.inputRawText.value;
+        el.inputRawText.value = prev ? (prev + '\n' + formatted) : formatted;
+        updateClearBtnUI();
+      }
+
+      function stopRecordingCompletely(toastMsg) {
+        state.shouldKeepRecording = false;
+        state.isRecording = false;
+        if (restartTimer) {
+          clearTimeout(restartTimer);
+          restartTimer = null;
+        }
+        if (recognition) {
+          try { recognition.stop(); } catch (_) {}
+        }
+        if (state.interimText && state.interimText.trim()) {
+          appendRawTextChunk(state.interimText);
+        }
+        state.interimText = '';
+        updateRecordingUI();
+        updateInterimUI();
+        releaseWakeLock();
+        if (toastMsg) showToast(toastMsg);
+      }
+
+      function renderResultViews() {
+        var hasResult = !!state.result;
+
+        el.docEmpty.classList.toggle('hidden', hasResult);
+        el.docContent.classList.toggle('hidden', !hasResult);
+        el.mapEmpty.classList.toggle('hidden', hasResult);
+        el.mapContent.classList.toggle('hidden', !hasResult);
+        el.tasksEmpty.classList.toggle('hidden', hasResult);
+        el.tasksContent.classList.toggle('hidden', !hasResult);
+
+        if (!hasResult) {
+          el.navTasksBadge.classList.add('hidden');
+          return;
+        }
+
+        // タスク件数バッジ
+        var count = state.result.tasks.length;
+        if (count > 0) {
+          el.navTasksBadge.textContent = String(count);
+          el.navTasksBadge.classList.remove('hidden');
+        } else {
+          el.navTasksBadge.classList.add('hidden');
+        }
+
+        // タスク一覧描画
+        var tasksHtml = '';
+        state.result.tasks.forEach(function (t) {
+          var badgeCls = t.priority === '高' ? 'badge-high' : 'badge-mid';
+          tasksHtml +=
+            '<div class="task-item">' +
+              '<div class="task-head">' +
+                '<span class="badge-priority ' + badgeCls + '">優先度：' + escapeHtml(t.priority) + '</span>' +
+                '<span class="task-title">' + escapeHtml(t.title) + '</span>' +
+              '</div>' +
+              '<p class="task-sub">' + escapeHtml(t.reason) + '</p>' +
+            '</div>';
+        });
+        el.tasksList.innerHTML = tasksHtml;
+
+        // 次のアクション描画
+        var actionsHtml = '';
+        state.result.actions.forEach(function (a) {
+          actionsHtml +=
+            '<div class="action-item">' +
+              '<div class="action-timing">推奨タイミング：' + escapeHtml(a.timing) + '</div>' +
+              '<div class="task-title" style="margin-bottom:3px;">' + escapeHtml(a.action) + '</div>' +
+              '<p class="task-sub">狙い：' + escapeHtml(a.aim) + '</p>' +
+            '</div>';
+        });
+        el.actionsList.innerHTML = actionsHtml;
+
+        // マインドマップSVG描画
+        renderMindMapSvg(state.result.mindmap);
+      }
+
+      function renderMindMapSvg(mindmap) {
+        if (!mindmap) return;
+        var svgFont = "-apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Noto Sans JP', sans-serif";
+        var html = '';
+
+        // Root Node
+        html += '<rect x="30" y="210" width="150" height="54" rx="27" fill="#1e293b" />';
+        html += '<text x="105" y="242" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="bold" font-family="' + svgFont + '">' + escapeHtml(mindmap.root) + '</text>';
+
+        mindmap.branches.forEach(function (branch, bIdx) {
+          var branchY = 95 + bIdx * 145;
+          html += '<path d="M 180 237 C 225 237, 225 ' + branchY + ', 265 ' + branchY + '" fill="none" stroke="' + branch.color + '" stroke-width="3" />';
+          html += '<rect x="265" y="' + (branchY - 20) + '" width="145" height="40" rx="12" fill="' + branch.color + '" />';
+          html += '<text x="337" y="' + (branchY + 5) + '" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold" font-family="' + svgFont + '">' + escapeHtml(branch.label) + '</text>';
+
+          branch.items.forEach(function (item, iIdx) {
+            var offset = (iIdx - (branch.items.length - 1) / 2) * 40;
+            var leafY = branchY + offset;
+            html += '<path d="M 410 ' + branchY + ' C 445 ' + branchY + ', 445 ' + leafY + ', 475 ' + leafY + '" fill="none" stroke="' + branch.color + '" stroke-width="1.8" stroke-opacity="0.65" />';
+            html += '<rect x="475" y="' + (leafY - 15) + '" width="325" height="30" rx="8" fill="#ffffff" stroke="' + branch.color + '" stroke-width="1.5" />';
+            html += '<text x="487" y="' + (leafY + 4) + '" fill="#1e293b" font-size="11.5" font-family="' + svgFont + '">' + escapeHtml(item) + '</text>';
+          });
+        });
+
+        el.mindmapGroup.innerHTML = html;
+        applyMapTransform();
+      }
+
+      function applyMapTransform() {
+        var t = state.mapTransform;
+        el.mindmapGroup.setAttribute('transform', 'translate(' + t.x + ', ' + t.y + ') scale(' + t.scale + ')');
+      }
+
+      // 音声認識セットアップ（スマホ特有の無音自動切断・タイムアウト時に自動再接続する仕様）
+      function initSpeechRecognition() {
+        var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRec) return;
+
+        var rec = new SpeechRec();
+        rec.lang = 'ja-JP';
+        rec.interimResults = true;
+        rec.continuous = true;
+
+        rec.onresult = function (event) {
+          var finalChunk = '';
+          var interimChunk = '';
+          for (var i = event.resultIndex; i < event.results.length; i++) {
+            var transcript = event.results[i][0].transcript;
+            if (event.results[i].isFinal) {
+              finalChunk += transcript;
+            } else {
+              interimChunk += transcript;
+            }
+          }
+          if (finalChunk) {
+            appendRawTextChunk(finalChunk);
+          }
+          state.interimText = interimChunk;
+          updateInterimUI();
+        };
+
+        rec.onerror = function (event) {
+          var errCode = (event && event.error) ? event.error : '';
+
+          // マイク権限拒否やデバイス不可などの致命的エラー時は自動再開せず停止する
+          if (errCode === 'not-allowed' || errCode === 'service-not-allowed' || errCode === 'audio-capture') {
+            stopRecordingCompletely('マイクの使用が許可されていません。ブラウザのマイク設定を確認してください。');
+            return;
+          }
+
+          // スマホで数秒黙った際に発生する no-speech や一時的な network / aborted は
+          // そのまま onend 側で自動再開させるためエラー停止しない
+          if (!state.shouldKeepRecording) {
+            stopRecordingCompletely('');
+          }
+        };
+
+        rec.onend = function () {
+          // 途中まで聞き取っていた未確定テキストがあれば自動再開前に確定欄へ退避して消滅を防ぐ
+          if (state.interimText && state.interimText.trim()) {
+            appendRawTextChunk(state.interimText);
+            state.interimText = '';
+            updateInterimUI();
+          }
+
+          // ユーザーが「停止する」を押しておらず、画面が表示中であれば自動で録音を再開する
+          if (state.shouldKeepRecording && !document.hidden) {
+            if (restartTimer) clearTimeout(restartTimer);
+            restartTimer = setTimeout(function () {
+              if (!state.shouldKeepRecording || document.hidden) return;
+              try {
+                rec.start();
+                state.isRecording = true;
+                updateRecordingUI();
+              } catch (_) {
+                // iOS Safari等でセッション解放に少し時間がかかる場合のリトライ
+                restartTimer = setTimeout(function () {
+                  if (!state.shouldKeepRecording || document.hidden) return;
+                  try {
+                    rec.start();
+                    state.isRecording = true;
+                    updateRecordingUI();
+                  } catch (e2) {
+                    stopRecordingCompletely('音声認識が一旦停止しました。もう一度マイクをタップしてください。');
+                  }
+                }, 450);
+              }
+            }, 180);
+          } else {
+            state.isRecording = false;
+            state.interimText = '';
+            updateRecordingUI();
+            updateInterimUI();
+            releaseWakeLock();
+          }
+        };
+
+        recognition = rec;
+
+        // 別アプリ切り替えや画面ロックでバックグラウンドに移行した際は安全に停止する
+        document.addEventListener('visibilitychange', function () {
+          if (document.hidden && state.shouldKeepRecording) {
+            stopRecordingCompletely('画面が切り替わったため音声入力を一時停止しました');
+          }
+        });
+      }
+
+      // Google Drive 保存実処理（初回のみ「日報生成」フォルダ作成、2回目以降は再利用）
+      function setSavingDriveState(saving) {
+        state.savingDrive = saving;
+        el.btnSaveDrive.disabled = saving;
+        el.driveBtnLabel.textContent = saving
+          ? 'Googleドライブへ保存中…'
+          : 'Googleドライブ（日報生成）に保存';
+      }
+
+      async function uploadReportToDrive(accessToken) {
+        setSavingDriveState(true);
+        try {
+          var q = encodeURIComponent("name = '" + DRIVE_FOLDER_NAME + "' and mimeType = 'application/vnd.google-apps.folder' and trashed = false");
+          var searchRes = await fetch('[https://www.googleapis.com/drive/v3/files?q=](https://www.googleapis.com/drive/v3/files?q=)' + q + '&fields=files(id,name)&spaces=drive', {
+            headers: { Authorization: 'Bearer ' + accessToken }
+          });
+          if (!searchRes.ok) throw new Error('フォルダ検索に失敗しました');
+          var searchData = await searchRes.json();
+
+          var folderId = '';
+          var createdNewFolder = false;
+
+          if (searchData.files && searchData.files.length > 0) {
+            folderId = searchData.files[0].id;
+          } else {
+            var folderRes = await fetch('[https://www.googleapis.com/drive/v3/files](https://www.googleapis.com/drive/v3/files)', {
+              method: 'POST',
+              headers: {
+                Authorization: 'Bearer ' + accessToken,
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify({
+                name: DRIVE_FOLDER_NAME,
+                mimeType: 'application/vnd.google-apps.folder'
+              })
+            });
+            if (!folderRes.ok) throw new Error('「日報生成」フォルダの作成に失敗しました');
+            var folderData = await folderRes.json();
+            folderId = folderData.id;
+            createdNewFolder = true;
+          }
+
+          var titleDateTime = formatDateTimeTitle(new Date());
+          var metadata = {
+            name: titleDateTime,
+            parents: [folderId],
+            mimeType: 'application/vnd.google-apps.document'
+          };
+
+          var finalTextToSave = getExportDocumentText();
+          var boundary = 'nippo_multipart_boundary_' + Date.now();
+          var multipartBody =
+            '--' + boundary + '\r\n' +
+            'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
+            JSON.stringify(metadata) + '\r\n' +
+            '--' + boundary + '\r\n' +
+            'Content-Type: text/plain; charset=UTF-8\r\n\r\n' +
+            finalTextToSave + '\r\n' +
+            '--' + boundary + '--';
+
+          var fileRes = await fetch('[https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink](https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink)', {
+            method: 'POST',
+            headers: {
+              Authorization: 'Bearer ' + accessToken,
+              'Content-Type': 'multipart/related; boundary=' + boundary
+            },
+            body: multipartBody
+          });
+
+          if (!fileRes.ok) throw new Error('ドキュメントの保存に失敗しました');
+          var fileData = await fileRes.json();
+
+          el.driveSaveHeading.textContent = createdNewFolder
+            ? '✅ 初回「日報生成」フォルダを作成し保存しました'
+            : '✅ 「日報生成」フォルダ内に追加保存しました';
+          el.driveSaveTitle.textContent = fileData.name || titleDateTime;
+          if (fileData.webViewLink) {
+            el.driveSaveLink.href = fileData.webViewLink;
+            el.driveSaveLink.classList.remove('hidden');
+          } else {
+            el.driveSaveLink.classList.add('hidden');
+          }
+          el.driveSaveInfoBox.classList.remove('hidden');
+
+          showToast(createdNewFolder ? '初回「日報生成」フォルダを作成し保存しました！' : '「日報生成」フォルダに保存しました！');
+        } catch (err) {
+          showToast((err && err.message) ? err.message : 'Googleドライブ保存中にエラーが発生しました');
+        } finally {
+          setSavingDriveState(false);
+        }
+      }
+
+      // マインドマップのドラッグ＆ピンチズーム設定
+      function initMindMapInteractions() {
+        var drag = { dragging: false, startX: 0, startY: 0, pinchDist: null };
+
+        el.mapStage.addEventListener('mousedown', function (e) {
+          drag.dragging = true;
+          drag.startX = e.clientX - state.mapTransform.x;
+          drag.startY = e.clientY - state.mapTransform.y;
+          drag.pinchDist = null;
+        });
+
+        el.mapStage.addEventListener('mousemove', function (e) {
+          if (!drag.dragging) return;
+          state.mapTransform.x = e.clientX - drag.startX;
+          state.mapTransform.y = e.clientY - drag.startY;
+          applyMapTransform();
+        });
+
+        function stopMouseDrag() { drag.dragging = false; }
+        el.mapStage.addEventListener('mouseup', stopMouseDrag);
+        el.mapStage.addEventListener('mouseleave', stopMouseDrag);
+
+        el.mapStage.addEventListener('touchstart', function (e) {
+          if (e.touches.length === 1) {
+            drag.dragging = true;
+            drag.startX = e.touches[0].clientX - state.mapTransform.x;
+            drag.startY = e.touches[0].clientY - state.mapTransform.y;
+            drag.pinchDist = null;
+          } else if (e.touches.length === 2) {
+            var dx = e.touches[0].clientX - e.touches[1].clientX;
+            var dy = e.touches[0].clientY - e.touches[1].clientY;
+            drag.pinchDist = Math.hypot(dx, dy);
+          }
+        }, { passive: true });
+
+        el.mapStage.addEventListener('touchmove', function (e) {
+          e.preventDefault();
+          if (e.touches.length === 1 && drag.dragging) {
+            state.mapTransform.x = e.touches[0].clientX - drag.startX;
+            state.mapTransform.y = e.touches[0].clientY - drag.startY;
+            applyMapTransform();
+          } else if (e.touches.length === 2 && drag.pinchDist) {
+            var dx = e.touches[0].clientX - e.touches[1].clientX;
+            var dy = e.touches[0].clientY - e.touches[1].clientY;
+            var dist = Math.hypot(dx, dy);
+            var ratio = dist / drag.pinchDist;
+            drag.pinchDist = dist;
+            state.mapTransform.scale = Math.min(2.2, Math.max(0.55, state.mapTransform.scale * ratio));
+            applyMapTransform();
+          }
+        }, { passive: false });
+
+        el.mapStage.addEventListener('touchend', function () {
+          drag.dragging = false;
+          drag.pinchDist = null;
+        });
+
+        el.btnZoomOut.addEventListener('click', function () {
+          state.mapTransform.scale = Math.max(0.6, state.mapTransform.scale - 0.15);
+          applyMapTransform();
+        });
+
+        el.btnZoomReset.addEventListener('click', function () {
+          state.mapTransform = { x: 0, y: 0, scale: 1 };
+          applyMapTransform();
+        });
+
+        el.btnZoomIn.addEventListener('click', function () {
+          state.mapTransform.scale = Math.min(2.0, state.mapTransform.scale + 0.15);
+          applyMapTransform();
+        });
+
+        el.btnDownloadPng.addEventListener('click', function () {
+          var serializer = new XMLSerializer();
+          var svgStr = serializer.serializeToString(el.mindmapSvg);
+          var img = new Image();
+          var blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+          var url = URL.createObjectURL(blob);
+          img.onload = function () {
+            var canvas = document.createElement('canvas');
+            canvas.width = 1400;
+            canvas.height = 840;
+            var ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            URL.revokeObjectURL(url);
+            var a = document.createElement('a');
+            a.download = 'マインドマップ_' + formatDateTimeTitle().replace(/[: ]/g, '_') + '.png';
+            a.href = canvas.toDataURL('image/png');
+            a.click();
+          };
+          img.src = url;
+        });
+      }
+
+      // イベント登録・初期化
+      function initApp() {
+        state.clientId = EMBEDDED_GOOGLE_CLIENT_ID || safeGetStorage('nippo_google_client_id') || '';
+        el.inputClientId.value = state.clientId;
+        if (EMBEDDED_GOOGLE_CLIENT_ID) {
+          el.btnSettingsToggle.classList.add('hidden');
+        }
+
+        initSpeechRecognition();
+        initMindMapInteractions();
+
+        // 設定パネル開閉・保存
+        el.btnSettingsToggle.addEventListener('click', function () {
+          el.settingsPanel.classList.toggle('hidden');
+        });
+        el.btnSettingsClose.addEventListener('click', function () {
+          el.settingsPanel.classList.add('hidden');
+        });
+        el.inputClientId.addEventListener('input', function (e) {
+          state.clientId = e.target.value;
+          safeSetStorage('nippo_google_client_id', state.clientId.trim());
+        });
+
+        // 下部タブ切替
+        el.navButtons.forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            switchTab(btn.getAttribute('data-tab'));
+          });
+        });
+        el.btnBackToInput.addEventListener('click', function () {
+          switchTab('input');
+        });
+
+        // マイク録音開始・停止
+        el.btnMic.addEventListener('click', function () {
+          if (!recognition) {
+            showToast('お使いのブラウザは音声入力に未対応です（SafariまたはChromeをご利用ください）');
+            return;
+          }
+          if (state.isRecording || state.shouldKeepRecording) {
+            stopRecordingCompletely('音声入力を停止しました');
+          } else {
+            if (restartTimer) {
+              clearTimeout(restartTimer);
+              restartTimer = null;
+            }
+            state.shouldKeepRecording = true;
+            try {
+              recognition.start();
+              state.isRecording = true;
+              updateRecordingUI();
+              requestWakeLock();
+              showToast('音声入力を開始しました。「停止する」を押すまで継続します');
+            } catch (_) {
+              state.shouldKeepRecording = false;
+              state.isRecording = false;
+              updateRecordingUI();
+              showToast('マイクを開始できませんでした');
+            }
+          }
+        });
+
+        // テキスト入力・サンプル・クリア
+        el.inputRawText.addEventListener('input', updateClearBtnUI);
+
+        el.btnSample.addEventListener('click', function () {
+          el.inputRawText.value = '本日は午前中に株式会社四国商事の佐藤課長を訪問し、新システムの導入提案を実施しました。先方の感触は良く、来週水曜までに30名規模での正式な見積書を提出する必要があります。午後は松山支店の定例ミーティングに参加し、今月の受注進捗を共有しました。鈴木製作所様からの追加ライセンスに関する質問メールがまだ未回答で残っているので、明日午前中に技術部へ確認して返信する予定です。また、来月開催の展示会チラシの印刷発注が途中になっているため、今週金曜日までにデザイン最終確認を完了させます。';
+          updateClearBtnUI();
+          showToast('サンプル音声テキストを入力しました');
+        });
+
+        el.btnClearInput.addEventListener('click', function () {
+          el.inputRawText.value = '';
+          updateClearBtnUI();
+        });
+
+        // 日報生成ボタン
+        el.btnGenerate.addEventListener('click', function () {
+          if (state.isRecording || state.shouldKeepRecording) {
+            stopRecordingCompletely('');
+          }
+          var rawVal = el.inputRawText.value.trim();
+          var interimVal = state.interimText.trim();
+          var combined = [rawVal, interimVal].filter(Boolean).join('\n');
+
+          var analyzed = analyzeReportText(combined);
+          if (!analyzed) {
+            showToast('先に音声入力またはテキストを入力してください');
+            return;
+          }
+          if (interimVal) {
+            el.inputRawText.value = combined;
+            state.interimText = '';
+            updateInterimUI();
+            updateClearBtnUI();
+          }
+
+          state.result = analyzed;
+          state.docText = buildDocumentText(analyzed, state.includeMermaid, state.visitTarget, state.interviewer, state.purpose);
+          el.textareaDoc.value = state.docText;
+          el.driveSaveInfoBox.classList.add('hidden');
+          state.mapTransform = { x: 0, y: 0, scale: 1 };
+
+          renderResultViews();
+          switchTab('doc');
+          showToast('日報ドキュメントとマインドマップを生成しました');
+        });
+
+        // 訪問先・面談者・目的・ドキュメント双方向同期
+        el.inputVisitTarget.addEventListener('input', function (e) {
+          state.visitTarget = e.target.value;
+          state.docText = syncHeaderFieldsInDocText(state.docText, state.visitTarget, state.interviewer, state.purpose, false);
+          el.textareaDoc.value = state.docText;
+        });
+
+        el.inputInterviewer.addEventListener('input', function (e) {
+          state.interviewer = e.target.value;
+          state.docText = syncHeaderFieldsInDocText(state.docText, state.visitTarget, state.interviewer, state.purpose, false);
+          el.textareaDoc.value = state.docText;
+        });
+
+        el.inputPurpose.addEventListener('input', function (e) {
+          state.purpose = e.target.value;
+          state.docText = syncHeaderFieldsInDocText(state.docText, state.visitTarget, state.interviewer, state.purpose, false);
+          el.textareaDoc.value = state.docText;
+        });
+
+        el.textareaDoc.addEventListener('input', function (e) {
+          var val = e.target.value;
+          state.docText = val;
+          var visitMatch = val.match(/^訪問先：(.*)$/m);
+          if (visitMatch) {
+            state.visitTarget = visitMatch[1];
+            el.inputVisitTarget.value = state.visitTarget;
+          }
+          var interviewerMatch = val.match(/^面談者：(.*)$/m);
+          if (interviewerMatch) {
+            state.interviewer = interviewerMatch[1];
+            el.inputInterviewer.value = state.interviewer;
+          }
+          var purposeMatch = val.match(/^目的：(.*)$/m);
+          if (purposeMatch) {
+            state.purpose = purposeMatch[1];
+            el.inputPurpose.value = state.purpose;
+          }
+        });
+
+        el.chkMermaid.addEventListener('change', function (e) {
+          state.includeMermaid = e.target.checked;
+          if (state.result) {
+            state.docText = buildDocumentText(state.result, state.includeMermaid, state.visitTarget, state.interviewer, state.purpose);
+            el.textareaDoc.value = state.docText;
+          }
+        });
+
+        // Googleドライブ保存（スマホポップアップブロック防止のためクリック直下で同期トークン取得）
+        el.btnSaveDrive.addEventListener('click', function () {
+          if (state.savingDrive) return;
+          if (!state.docText.trim()) {
+            showToast('先に日報を生成してください');
+            return;
+          }
+          var activeClientId = (EMBEDDED_GOOGLE_CLIENT_ID || state.clientId).trim();
+          if (!activeClientId) {
+            el.settingsPanel.classList.remove('hidden');
+            showToast('初回のみGoogleクライアントIDを設定してください');
+            return;
+          }
+          if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
+            showToast('Google認証ライブラリの読み込み中です。数秒後にお試しください');
+            return;
+          }
+
+          if (tokenCache.accessToken && Date.now() < tokenCache.expiresAt) {
+            uploadReportToDrive(tokenCache.accessToken);
+            return;
+          }
+
+          var tokenClient = window.google.accounts.oauth2.initTokenClient({
+            client_id: activeClientId,
+            scope: '[https://www.googleapis.com/auth/drive.file](https://www.googleapis.com/auth/drive.file)',
+            callback: function (resp) {
+              if (resp.error || !resp.access_token) {
+                showToast('Google認証がキャンセルまたは失敗しました');
+                return;
+              }
+              tokenCache = {
+                accessToken: resp.access_token,
+                expiresAt: Date.now() + 50 * 60 * 1000
+              };
+              uploadReportToDrive(resp.access_token);
+            }
+          });
+          tokenClient.requestAccessToken({ prompt: '' });
+        });
+
+        // 共有・全文コピー
+        el.btnNativeShare.addEventListener('click', async function () {
+          var shareText = getExportDocumentText();
+          if (navigator.share) {
+            try {
+              await navigator.share({
+                title: '業務日報 ' + formatDateTimeTitle(),
+                text: shareText
+              });
+            } catch (_) {}
+          } else {
+            copyTextSafely(
+              shareText,
+              function () { showToast('全文をクリップボードにコピーしました'); },
+              function () { showToast('コピーに失敗しました'); }
+            );
+          }
+        });
+
+        el.btnCopyDoc.addEventListener('click', function () {
+          copyTextSafely(
+            getExportDocumentText(),
+            function () { showToast('全文をクリップボードにコピーしました'); },
+            function () { showToast('コピーに失敗しました'); }
+          );
+        });
+      }
+
+      initApp();
+    })();
+  </script>
+</body>
+</html>
