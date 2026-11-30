@@ -235,7 +235,7 @@
             </div>
           </div>
           <div id="mapStage" class="map-stage">
-            <svg id="mindmapSvg" xmlns="[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)" viewBox="0 0 820 480" class="map-svg">
+            <svg id="mindmapSvg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 480" class="map-svg">
               <g id="mindmapGroup"></g>
             </svg>
           </div>
@@ -278,6 +278,15 @@
       var EMBEDDED_GOOGLE_CLIENT_ID = '';
       var DRIVE_FOLDER_NAME = '日報生成';
 
+      // 過去にキャッシュされた古いService Workerが残っている場合の白画面防止クリーンアップ
+      try {
+        if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+          navigator.serviceWorker.getRegistrations().then(function (regs) {
+            regs.forEach(function (r) { r.unregister(); });
+          }).catch(function () {});
+        }
+      } catch (_) {}
+
       var state = {
         activeTab: 'input',
         isRecording: false,
@@ -297,16 +306,21 @@
       var tokenCache = { accessToken: null, expiresAt: 0 };
       var recognition = null;
       var restartTimer = null;
-      var lastDeliveredChunk = '';
-      var lastDeliveredAt = 0;
       var wakeLockObj = null;
       var toastTimer = null;
       var gsiLoading = false;
 
+      // 音声認識の重複排除・セッション統合用ステート（Android Chrome累積バグ＆iOS二重確定対策）
+      var speechSession = {
+        baseText: '',          // 現在の認識セッション開始前のテキスト
+        committedSegments: [], // 現セッション内で確定済みのセグメント配列
+        lastResultFinal: ''    // 直近で処理した認識結果の比較キー
+      };
+
       function $(id) { return document.getElementById(id); }
       var el = {
         btnSettingsToggle: $('btnSettingsToggle'), settingsPanel: $('settingsPanel'), btnSettingsClose: $('btnSettingsClose'),
-        inputClientId: $('inputClientId'), toastEl: $('toastEl'), btnMic: $('btnMic'), micEmoji: $('micEmoji'),
+        inputClientId: $('inputClientId'), toastEl: $('btnSettingsToggle') ? $('toastEl') : null, btnMic: $('btnMic'), micEmoji: $('micEmoji'),
         micLabel: $('micLabel'), waveIndicator: $('waveIndicator'), interimBox: $('interimBox'), inputRawText: $('inputRawText'),
         btnSample: $('btnSample'), btnClearInput: $('btnClearInput'), btnGenerate: $('btnGenerate'), docEmpty: $('docEmpty'),
         docContent: $('docContent'), btnBackToInput: $('btnBackToInput'), btnSaveDrive: $('btnSaveDrive'), driveBtnLabel: $('driveBtnLabel'),
@@ -320,12 +334,12 @@
         navButtons: document.querySelectorAll('.nav-btn')
       };
 
-      // 画面描画完了後にGoogle認証スクリプトを遅延読込（起動時の白画面・window.onload遅延を完全防止）
+      // 画面描画完了後にGoogle認証スクリプトを遅延読込（初期描画ブロックを防止）
       function loadGoogleAuthScript() {
         if (gsiLoading || (window.google && window.google.accounts)) return;
         gsiLoading = true;
         var s = document.createElement('script');
-        s.src = '[https://accounts.google.com/gsi/client](https://accounts.google.com/gsi/client)';
+        s.src = 'https://accounts.google.com/gsi/client';
         s.async = true;
         s.onerror = function () { gsiLoading = false; };
         document.body.appendChild(s);
@@ -335,7 +349,7 @@
       function safeSetStorage(k, v) { try { if (window.localStorage) window.localStorage.setItem(k, v); } catch (_) {} }
 
       function showToast(msg) {
-        if (!msg) return;
+        if (!msg || !el.toastEl) return;
         if (toastTimer) clearTimeout(toastTimer);
         el.toastEl.textContent = msg;
         el.toastEl.classList.remove('hidden');
@@ -369,15 +383,135 @@
         return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
       }
 
+      // 比較用に句読点・記号・空白を除去して正規化
+      function normalizeForCompare(str) {
+        return String(str || '').replace(/[\s 。、．，・•\-ー！？!?]/g, '');
+      }
+
+      // 音声認識セグメント配列から累積重複（前方一致・後方重複）を取り除いてクリーンな配列にする
+      function deduplicateSpeechSegments(rawList) {
+        var cleaned = [];
+        for (var i = 0; i < rawList.length; i++) {
+          var seg = String(rawList[i] || '').replace(/^[\s ・•\-]+/, '').replace(/[\s ]+$/, '');
+          if (!seg) continue;
+          var normSeg = normalizeForCompare(seg);
+          if (!normSeg) continue;
+
+          if (cleaned.length > 0) {
+            var prev = cleaned[cleaned.length - 1];
+            var normPrev = normalizeForCompare(prev);
+
+            // 1. 完全一致または前回の文に既に含まれている場合はスキップ
+            if (normSeg === normPrev || normPrev.indexOf(normSeg) !== -1) {
+              continue;
+            }
+            // 2. Android Chromeの累積返却（今回の文が前回の文から始まっている場合）は前回分を上書き置換
+            if (normSeg.indexOf(normPrev) === 0) {
+              cleaned[cleaned.length - 1] = seg;
+              continue;
+            }
+          }
+          cleaned.push(seg);
+        }
+        return cleaned;
+      }
+
+      // 確定セグメント群を句点付きの自然な文章に整形
+      function formatSegmentsToParagraph(segments) {
+        var deduped = deduplicateSpeechSegments(segments);
+        if (deduped.length === 0) return '';
+        return deduped.map(function (s) {
+          return /[。！？!?]$/.test(s) ? s : (s + '。');
+        }).join('\n');
+      }
+
+      // セッション開始時に現在のテキストエリア内容をベースとして記録
+      function resetSpeechSessionFromTextarea() {
+        speechSession.baseText = el.inputRawText.value.replace(/\s+$/, '');
+        speechSession.committedSegments = [];
+        speechSession.lastResultFinal = '';
+      }
+
+      // セッション内の確定セグメントをベーステキストと結合してテキストエリアへ反映
+      function syncSpeechSessionToTextarea() {
+        var sessionText = formatSegmentsToParagraph(speechSession.committedSegments);
+        if (!sessionText) return;
+
+        // ベーステキスト末尾の文と今回先頭の文が同一の場合も重複ガード
+        if (speechSession.baseText) {
+          var baseLines = speechSession.baseText.split(/\n+/);
+          var lastBaseNorm = normalizeForCompare(baseLines[baseLines.length - 1]);
+          var firstSegNorm = normalizeForCompare(speechSession.committedSegments[0] || '');
+          if (lastBaseNorm && firstSegNorm && lastBaseNorm === firstSegNorm) {
+            var rest = speechSession.committedSegments.slice(1);
+            sessionText = formatSegmentsToParagraph(rest);
+            if (!sessionText) return;
+          }
+        }
+
+        el.inputRawText.value = speechSession.baseText
+          ? (speechSession.baseText + '\n' + sessionText)
+          : sessionText;
+        updateClearBtnUI();
+      }
+
+      // 停止時や無音再起動時に未確定テキスト（interimText）が残っていた場合の安全な退避処理
+      function flushRemainingInterim() {
+        var pending = String(state.interimText || '').trim();
+        state.interimText = '';
+        updateInterimUI();
+        if (!pending) return;
+
+        speechSession.committedSegments.push(pending);
+        speechSession.committedSegments = deduplicateSpeechSegments(speechSession.committedSegments);
+        syncSpeechSessionToTextarea();
+      }
+
+      // 日報の自動構造化ロジック（重複断片・不要記号のクレンジング強化版）
       function analyzeReportText(rawText) {
         var cleaned = String(rawText || '').replace(/\r\n/g, '\n').trim();
         if (!cleaned) return null;
 
-        var sentences = cleaned.split(/[。！？\n]+/).map(function (s) { return s.trim(); }).filter(function (s) { return s.length > 2; });
-        var summaryPoints = sentences.slice(0, 4).map(function (s) { return s.length > 65 ? s.slice(0, 65) + '…' : s; });
-        if (sentences.length > 4) summaryPoints.push('その他、計' + sentences.length + '項目の業務報告・連絡事項を記録');
+        // 句点・改行で分割し、先頭の中黒（・）やハイフン等のゴミを除去
+        var rawSentences = cleaned
+          .split(/[。！？!?\n]+/)
+          .map(function (s) {
+            return s.replace(/^[\s ・•\-ー―*＊]+/, '').replace(/[\s ・]+$/, '').trim();
+          })
+          .filter(function (s) {
+            return normalizeForCompare(s).length >= 3;
+          });
 
-        var taskKw = ['未完', 'まだ', '途中', '明日', '来週', '残って', '宿題', '確認中', '待ち', '予定', '必要', '作成する', '送る', '連絡する', '調整', '見積', '再訪', '対応'];
+        // 同一文や包含関係にある細切れの重複文を統合・除外
+        var sentences = [];
+        rawSentences.forEach(function (s) {
+          var normS = normalizeForCompare(s);
+          if (!normS) return;
+          for (var i = 0; i < sentences.length; i++) {
+            var normExist = normalizeForCompare(sentences[i]);
+            if (normExist === normS || normExist.indexOf(normS) !== -1) {
+              return; // 既存文と同一または既存文の一部なら追加しない
+            }
+            if (normS.indexOf(normExist) !== -1) {
+              sentences[i] = s; // より情報量の多い完全な文で置き換え
+              return;
+            }
+          }
+          sentences.push(s);
+        });
+
+        if (sentences.length === 0) return null;
+
+        var summaryPoints = sentences.slice(0, 4).map(function (s) {
+          // 文中の連続する「・」も整理
+          var tidy = s.replace(/・{2,}/g, '・');
+          return tidy.length > 65 ? tidy.slice(0, 65) + '…' : tidy;
+        });
+        if (sentences.length > 4) {
+          summaryPoints.push('その他、計' + sentences.length + '項目の業務報告・連絡事項を記録');
+        }
+
+        var taskKw = ['未完', 'まだ', '途中', '明日', '来週', '残って', '宿題', '確認中', '待ち', '予定', '必要', '作成する', '送る', '連絡する', '調整', '見積', '再訪', '対応', '提出', '返信', '発注'];
         var highKw = ['至急', '今日中', '明日', '見積', 'クレーム', '期限', '急ぎ'];
         var tasks = [];
         sentences.forEach(function (s) {
@@ -410,10 +544,12 @@
           branches: [
             { label: '実施・報告要約', color: '#2563eb', items: summaryPoints.slice(0, 3).map(function (s) { return s.length > 24 ? s.slice(0, 24) + '…' : s; }) },
             { label: '未完了タスク', color: '#d97706', items: tasks.slice(0, 3).map(function (t) { return '[' + t.priority + '] ' + (t.title.length > 20 ? t.title.slice(0, 20) + '…' : t.title); }) },
-            { label: '次のアクション', color: '#059669', items: actions.slice(0, 3).map(function (a) { return a.timing + '：' + (a.action.length > 18 ? a.action.slice(0, 18) + '…' : a.action); }) }
+            { label: '次のアクション', color: '#059669', items: actions.slice(0, 3).map(function (a) { return a.timing + '：' + (a.action.length > 18 ? a.action.length > 18 ? a.action.slice(0, 18) + '…' : a.action : a.action); }) }
           ]
         };
-        return { summaryPoints: summaryPoints, tasks: tasks, actions: actions, mindmap: mindmap, rawText: cleaned };
+
+        var normalizedRawText = sentences.map(function (s) { return s + '。'; }).join('\n');
+        return { summaryPoints: summaryPoints, tasks: tasks, actions: actions, mindmap: mindmap, rawText: normalizedRawText };
       }
 
       function buildTextTree(mindmap) {
@@ -450,7 +586,10 @@
         doc += '面談者：' + oneLine(interviewer).trim() + '\n';
         doc += '目的：' + oneLine(purpose).trim() + '\n\n';
         doc += '■ 1. 本日の業務要約\n';
-        result.summaryPoints.forEach(function (p) { doc += '・' + p + '\n'; });
+        result.summaryPoints.forEach(function (p) {
+          var cleanPoint = String(p || '').replace(/^[・•\s ]+/, '');
+          if (cleanPoint) doc += '・' + cleanPoint + '\n';
+        });
         doc += '\n■ 2. 未完了タスク一覧\n';
         result.tasks.forEach(function (t, i) { doc += (i + 1) + '. 【優先度：' + t.priority + '】' + t.title + '\n   └ 補足：' + t.reason + '\n'; });
         doc += '\n■ 3. 次のアクション提案\n';
@@ -469,7 +608,7 @@
         var u = cur;
 
         if (/^訪問先：.*$/m.test(u)) u = u.replace(/^訪問先：.*$/m, function () { return vLine; });
-        else if (/^面談者：.*$/m.test(u)) u = u.replace(/^面談者：.*$/m, function (m) { return visitLineFallback(vLine, m); });
+        else if (/^面談者：.*$/m.test(u)) u = u.replace(/^面談者：.*$/m, function (m) { return vLine + '\n' + m; });
         else if (/^目的：.*$/m.test(u)) u = u.replace(/^目的：.*$/m, function (m) { return vLine + '\n' + m; });
         else u = vLine + '\n' + u;
 
@@ -483,7 +622,6 @@
         else u = pLine + '\n' + u;
         return u;
       }
-      function visitLineFallback(vLine, m) { return vLine + '\n' + m; }
 
       function getExportDoc() { return syncHeaderFieldsInDocText(state.docText, state.visitTarget, state.interviewer, state.purpose, true); }
 
@@ -514,28 +652,13 @@
 
       function updateClearBtnUI() { el.btnClearInput.classList.toggle('hidden', !el.inputRawText.value); }
 
-      function appendRawTextChunk(text) {
-        var chunk = String(text || '').trim();
-        if (!chunk) return;
-        var now = Date.now();
-        if (chunk === lastDeliveredChunk && (now - lastDeliveredAt) < 1800) return;
-        lastDeliveredChunk = chunk;
-        lastDeliveredAt = now;
-        var formatted = /[。！？]$/.test(chunk) ? chunk : (chunk + '。');
-        var prev = el.inputRawText.value;
-        el.inputRawText.value = prev ? (prev + '\n' + formatted) : formatted;
-        updateClearBtnUI();
-      }
-
       function stopRecordingCompletely(toastMsg) {
         state.shouldKeepRecording = false;
         state.isRecording = false;
         if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; }
         if (recognition) { try { recognition.stop(); } catch (_) {} }
-        if (state.interimText && state.interimText.trim()) appendRawTextChunk(state.interimText);
-        state.interimText = '';
+        flushRemainingInterim();
         updateRecordingUI();
-        updateInterimUI();
         releaseWakeLock();
         if (toastMsg) showToast(toastMsg);
       }
@@ -586,16 +709,51 @@
         var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (!SpeechRec) return;
         var rec = new SpeechRec();
-        rec.lang = 'ja-JP'; rec.interimResults = true; rec.continuous = true;
+        rec.lang = 'ja-JP';
+        rec.interimResults = true;
+        rec.continuous = true;
 
         rec.onresult = function (ev) {
-          var finalChunk = '', interimChunk = '';
-          for (var i = ev.resultIndex; i < ev.results.length; i++) {
-            var tr = ev.results[i][0].transcript;
-            if (ev.results[i].isFinal) finalChunk += tr; else interimChunk += tr;
+          // ev.results の 0番目から全件走査して現セッションの確定リストを再構築する
+          // （ev.resultIndex からの差分追記だと Android Chrome の累積発火で多重追記されるため）
+          var finals = [];
+          var interimParts = [];
+
+          for (var i = 0; i < ev.results.length; i++) {
+            var res = ev.results[i];
+            if (!res || !res[0]) continue;
+            var tr = String(res[0].transcript || '').trim();
+            if (!tr) continue;
+            if (res.isFinal) {
+              finals.push(tr);
+            } else {
+              interimParts.push(tr);
+            }
           }
-          if (finalChunk) appendRawTextChunk(finalChunk);
-          state.interimText = interimChunk;
+
+          var dedupedFinals = deduplicateSpeechSegments(finals);
+          var finalKey = dedupedFinals.join('|');
+
+          if (dedupedFinals.length > 0 && finalKey !== speechSession.lastResultFinal) {
+            speechSession.lastResultFinal = finalKey;
+            speechSession.committedSegments = dedupedFinals;
+            syncSpeechSessionToTextarea();
+          }
+
+          // 未確定テキストの表示更新（直前に確定した文と全く同じ文字列が interim に残る端末挙動も除外）
+          var dedupedInterim = deduplicateSpeechSegments(interimParts).join(' ');
+          if (dedupedInterim && dedupedFinals.length > 0) {
+            var lastFinalNorm = normalizeForCompare(dedupedFinals[dedupedFinals.length - 1]);
+            var interimNorm = normalizeForCompare(dedupedInterim);
+            if (interimNorm === lastFinalNorm || lastFinalNorm.indexOf(interimNorm) !== -1) {
+              dedupedInterim = '';
+            } else if (interimNorm.indexOf(lastFinalNorm) === 0) {
+              // 累積で含まれている場合は差分のみを未確定表示にする
+              dedupedInterim = dedupedInterim.slice(dedupedFinals[dedupedFinals.length - 1].length).trim();
+            }
+          }
+
+          state.interimText = dedupedInterim;
           updateInterimUI();
         };
 
@@ -609,33 +767,47 @@
         };
 
         rec.onend = function () {
-          if (state.interimText && state.interimText.trim()) {
-            appendRawTextChunk(state.interimText);
-            state.interimText = '';
-            updateInterimUI();
-          }
+          // 無音タイムアウト等で一旦切れた際、残っている未確定文字があれば重複チェック付きで確定欄へ反映
+          flushRemainingInterim();
+
           if (state.shouldKeepRecording && !document.hidden) {
             if (restartTimer) clearTimeout(restartTimer);
             restartTimer = setTimeout(function () {
               if (!state.shouldKeepRecording || document.hidden) return;
-              try { rec.start(); state.isRecording = true; updateRecordingUI(); }
-              catch (_) {
+              // 自動再起動時は現在のテキストエリアをベースにして新しいセッション配列を開始
+              resetSpeechSessionFromTextarea();
+              try {
+                rec.start();
+                state.isRecording = true;
+                updateRecordingUI();
+              } catch (_) {
                 restartTimer = setTimeout(function () {
                   if (!state.shouldKeepRecording || document.hidden) return;
-                  try { rec.start(); state.isRecording = true; updateRecordingUI(); }
-                  catch (e2) { stopRecordingCompletely('音声認識が一旦停止しました。再度タップしてください。'); }
+                  resetSpeechSessionFromTextarea();
+                  try {
+                    rec.start();
+                    state.isRecording = true;
+                    updateRecordingUI();
+                  } catch (e2) {
+                    stopRecordingCompletely('音声認識が一旦停止しました。再度タップしてください。');
+                  }
                 }, 450);
               }
             }, 180);
           } else {
-            state.isRecording = false; state.interimText = '';
-            updateRecordingUI(); updateInterimUI(); releaseWakeLock();
+            state.isRecording = false;
+            state.interimText = '';
+            updateRecordingUI();
+            updateInterimUI();
+            releaseWakeLock();
           }
         };
 
         recognition = rec;
         document.addEventListener('visibilitychange', function () {
-          if (document.hidden && state.shouldKeepRecording) stopRecordingCompletely('画面が切り替わったため音声入力を一時停止しました');
+          if (document.hidden && state.shouldKeepRecording) {
+            stopRecordingCompletely('画面が切り替わったため音声入力を一時停止しました');
+          }
         });
       }
 
@@ -644,7 +816,9 @@
         el.driveBtnLabel.textContent = 'Googleドライブへ保存中…';
         try {
           var q = encodeURIComponent("name = '" + DRIVE_FOLDER_NAME + "' and mimeType = 'application/vnd.google-apps.folder' and trashed = false");
-          var sRes = await fetch('[https://www.googleapis.com/drive/v3/files?q=](https://www.googleapis.com/drive/v3/files?q=)' + q + '&fields=files(id,name)&spaces=drive', { headers: { Authorization: 'Bearer ' + accessToken } });
+          var sRes = await fetch('https://www.googleapis.com/drive/v3/files?q=' + q + '&fields=files(id,name)&spaces=drive', {
+            headers: { Authorization: 'Bearer ' + accessToken }
+          });
           if (!sRes.ok) throw new Error('フォルダ検索に失敗しました');
           var sData = await sRes.json();
 
@@ -652,7 +826,7 @@
           if (sData.files && sData.files.length > 0) {
             folderId = sData.files[0].id;
           } else {
-            var fRes = await fetch('[https://www.googleapis.com/drive/v3/files](https://www.googleapis.com/drive/v3/files)', {
+            var fRes = await fetch('https://www.googleapis.com/drive/v3/files', {
               method: 'POST',
               headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
               body: JSON.stringify({ name: DRIVE_FOLDER_NAME, mimeType: 'application/vnd.google-apps.folder' })
@@ -667,7 +841,7 @@
           var boundary = 'nippo_boundary_' + Date.now();
           var body = '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + boundary + '\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n' + getExportDoc() + '\r\n--' + boundary + '--';
 
-          var uRes = await fetch('[https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink](https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink)', {
+          var uRes = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink', {
             method: 'POST',
             headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'multipart/related; boundary=' + boundary },
             body: body
@@ -752,6 +926,7 @@
             stopRecordingCompletely('音声入力を停止しました');
           } else {
             if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; }
+            resetSpeechSessionFromTextarea();
             state.shouldKeepRecording = true;
             try {
               recognition.start(); state.isRecording = true; updateRecordingUI(); requestWakeLock();
@@ -763,19 +938,39 @@
           }
         });
 
-        el.inputRawText.addEventListener('input', updateClearBtnUI);
+        // 録音中に手動でテキストエリアを編集した場合もベーステキストを同期して競合を防止
+        el.inputRawText.addEventListener('input', function () {
+          updateClearBtnUI();
+          if (!state.isRecording) {
+            resetSpeechSessionFromTextarea();
+          }
+        });
+
         el.btnSample.addEventListener('click', function () {
           el.inputRawText.value = '本日は午前中に株式会社四国商事の佐藤課長を訪問し、新システムの導入提案を実施しました。先方の感触は良く、来週水曜までに30名規模での正式な見積書を提出する必要があります。午後は松山支店の定例ミーティングに参加し、今月の受注進捗を共有しました。鈴木製作所様からの追加ライセンスに関する質問メールがまだ未回答で残っているので、明日午前中に技術部へ確認して返信する予定です。また、来月開催の展示会チラシの印刷発注が途中になっているため、今週金曜日までにデザイン最終確認を完了させます。';
-          updateClearBtnUI(); showToast('サンプル音声テキストを入力しました');
+          resetSpeechSessionFromTextarea();
+          updateClearBtnUI();
+          showToast('サンプル音声テキストを入力しました');
         });
-        el.btnClearInput.addEventListener('click', function () { el.inputRawText.value = ''; updateClearBtnUI(); });
+
+        el.btnClearInput.addEventListener('click', function () {
+          el.inputRawText.value = '';
+          state.interimText = '';
+          resetSpeechSessionFromTextarea();
+          updateInterimUI();
+          updateClearBtnUI();
+        });
 
         el.btnGenerate.addEventListener('click', function () {
-          if (state.isRecording || state.shouldKeepRecording) stopRecordingCompletely('');
-          var combined = [el.inputRawText.value.trim(), state.interimText.trim()].filter(Boolean).join('\n');
-          var analyzed = analyzeReportText(combined);
+          if (state.isRecording || state.shouldKeepRecording) {
+            stopRecordingCompletely('');
+          } else if (state.interimText.trim()) {
+            flushRemainingInterim();
+          }
+          var rawVal = el.inputRawText.value.trim();
+          var analyzed = analyzeReportText(rawVal);
           if (!analyzed) { showToast('先に音声入力またはテキストを入力してください'); return; }
-          if (state.interimText.trim()) { el.inputRawText.value = combined; state.interimText = ''; updateInterimUI(); updateClearBtnUI(); }
+
           state.result = analyzed;
           state.docText = buildDocumentText(analyzed, state.includeMermaid, state.visitTarget, state.interviewer, state.purpose);
           el.textareaDoc.value = state.docText;
@@ -818,7 +1013,7 @@
           if (tokenCache.accessToken && Date.now() < tokenCache.expiresAt) { uploadReportToDrive(tokenCache.accessToken); return; }
           var tokenClient = window.google.accounts.oauth2.initTokenClient({
             client_id: activeClientId,
-            scope: '[https://www.googleapis.com/auth/drive.file](https://www.googleapis.com/auth/drive.file)',
+            scope: 'https://www.googleapis.com/auth/drive.file',
             callback: function (resp) {
               if (resp.error || !resp.access_token) { showToast('Google認証がキャンセルまたは失敗しました'); return; }
               tokenCache = { accessToken: resp.access_token, expiresAt: Date.now() + 50 * 60 * 1000 };
