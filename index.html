@@ -30,6 +30,9 @@
 
     // ★ Google Cloudで発行したクライアントIDをここに貼り付けると、全メンバー初期設定不要になります
     const EMBEDDED_GOOGLE_CLIENT_ID = '';
+    // ★ Gemini APIキー（※公開GitHubリポジトリに置く場合は空欄のままにし、画面右上の「⚙️ 設定」から各端末へ保存してください）
+    const EMBEDDED_GEMINI_API_KEY = '';
+    const GEMINI_MODEL = 'gemini-2.5-flash';
     const DRIVE_FOLDER_NAME = '日報生成';
 
     function formatDateTimeTitle(date = new Date()) {
@@ -37,61 +40,162 @@
       return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
     }
 
-    // 音声テキストからの自動構造化エンジン
-    function analyzeReportText(rawText) {
+    function truncateLabel(str, maxLen = 22) {
+      const clean = String(str || '').replace(/\s+/g, ' ').trim();
+      return clean.length > maxLen ? clean.slice(0, maxLen) + '…' : clean;
+    }
+
+    // Gemini API による高精度な日報構造化エンジン
+    async function analyzeReportWithGemini(rawText, apiKey) {
       const cleaned = rawText.replace(/\r\n/g, '\n').trim();
       if (!cleaned) return null;
 
-      const sentences = cleaned
-        .split(/[。！？\n]+/)
-        .map((s) => s.trim())
-        .filter((s) => s.length > 2);
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-      // 1. 要約抽出
-      const summaryPoints = sentences.slice(0, 4).map((s) => {
-        return s.length > 65 ? s.slice(0, 65) + '…' : s;
+      const systemPrompt = [
+        'あなたは優秀な営業マネージャー兼アシスタントです。',
+        '営業担当者がスマホで音声入力した日報メモ（話し言葉・誤変換・フィラーを含む可能性あり）を読み解き、ビジネス文書として自然で簡潔・正確な日本語に整えたうえで構造化してください。',
+        '・summaryPoints：本日の訪問・商談・業務の要点を3〜5項目で簡潔に要約する。',
+        '・tasks：未完了の宿題・確認事項・提出物・フォロー事項を抽出する。優先度は期限の近さや顧客影響度に応じて「高」または「中」とし、理由・期限の補足を添える（明示的な残タスクがない場合も、情報共有や記録確認などの標準フォロー項目を1件設定する）。',
+        '・actions：タスクを着実に前進させるための具体的なネクストアクションを2〜4件提案する（具体的な行動・推奨タイミング・営業上の狙い）。',
+        '・mindmapNodes：マインドマップ図のノード表示用に、要約・未完了タスク・次アクションをそれぞれ最大3項目、1項目あたり20文字以内の短いフレーズに凝縮する。',
+      ].join('\n');
+
+      const responseSchema = {
+        type: 'OBJECT',
+        properties: {
+          summaryPoints: {
+            type: 'ARRAY',
+            items: { type: 'STRING' },
+          },
+          tasks: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                title: { type: 'STRING' },
+                priority: { type: 'STRING', enum: ['高', '中'] },
+                reason: { type: 'STRING' },
+              },
+              required: ['title', 'priority', 'reason'],
+            },
+          },
+          actions: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                action: { type: 'STRING' },
+                timing: { type: 'STRING' },
+                aim: { type: 'STRING' },
+              },
+              required: ['action', 'timing', 'aim'],
+            },
+          },
+          mindmapNodes: {
+            type: 'OBJECT',
+            properties: {
+              summary: { type: 'ARRAY', items: { type: 'STRING' } },
+              tasks: { type: 'ARRAY', items: { type: 'STRING' } },
+              actions: { type: 'ARRAY', items: { type: 'STRING' } },
+            },
+            required: ['summary', 'tasks', 'actions'],
+          },
+        },
+        required: ['summaryPoints', 'tasks', 'actions', 'mindmapNodes'],
+      };
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: systemPrompt }],
+          },
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: `以下の音声入力メモから営業日報データを生成してください。\n\n【音声入力メモ】\n${cleaned}` }],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: 'application/json',
+            responseSchema,
+          },
+        }),
       });
-      if (sentences.length > 4) {
-        summaryPoints.push(`その他、計${sentences.length}項目の業務報告・連絡事項を記録`);
+
+      if (!res.ok) {
+        let errDetail = '';
+        try {
+          const errJson = await res.json();
+          errDetail = errJson?.error?.message || '';
+        } catch (_) {}
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          throw new Error('Gemini APIキーが無効または権限エラーです。右上の「⚙️ 設定」を確認してください。');
+        }
+        if (res.status === 429) {
+          throw new Error('Gemini APIの利用上限（レート制限）に達しました。少し時間をおいて再試行してください。');
+        }
+        throw new Error(`AI解析に失敗しました（HTTP ${res.status}）${errDetail ? ': ' + errDetail : ''}`);
       }
 
-      // 2. 未完了タスク抽出
-      const taskKeywords = ['未完', 'まだ', '途中', '明日', '来週', '残って', '宿題', '確認中', '待ち', '予定', '必要', '作成する', '送る', '連絡する', '調整', '見積', '再訪', '対応'];
-      const tasks = [];
-      sentences.forEach((s) => {
-        if (taskKeywords.some((kw) => s.includes(kw))) {
-          const isHigh = ['至急', '今日中', '明日', '見積', 'クレーム', '期限', '急ぎ'].some((k) => s.includes(k));
-          tasks.push({
-            title: s,
-            priority: isHigh ? '高' : '中',
-            reason: isHigh ? '期限または顧客対応に関わる優先事項' : '継続フォローが必要な未完了項目',
-          });
-        }
-      });
-      if (tasks.length === 0) {
-        tasks.push({
-          title: '本日の報告内容に関する上長・関係者への共有確認',
-          priority: '中',
-          reason: '明示的な残タスク表現がないため標準フォロー項目を設定',
-        });
+      const data = await res.json();
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const textPart = parts.filter((p) => !p.thought && typeof p.text === 'string').pop() || parts[parts.length - 1];
+      const jsonRaw = (textPart?.text || '').replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+
+      if (!jsonRaw) {
+        throw new Error('AIから有効な応答を取得できませんでした。もう一度お試しください。');
       }
 
-      // 3. 次のアクション提案
-      const actions = tasks.slice(0, 3).map((t, idx) => {
-        if (t.title.includes('見積') || t.title.includes('提案')) {
-          return { action: `見積・提案資料のドラフト作成と社内確認（対象：${t.title.slice(0, 22)}…）`, timing: '翌営業日 午前中', aim: '顧客の温度感が高いうちにスピード回答するため' };
-        }
-        if (t.title.includes('確認') || t.title.includes('待ち') || t.title.includes('調整')) {
-          return { action: `先方・関係部署へのリマインド連絡と日程確定（対象：${t.title.slice(0, 22)}…）`, timing: '翌営業日 15:00まで', aim: 'ボール持ち状態の長期化による案件停滞を防ぐため' };
-        }
-        return {
-          action: `「${t.title.slice(0, 26)}${t.title.length > 26 ? '…' : ''}」の実行時間をカレンダーにブロック`,
-          timing: idx === 0 ? '翌営業日 朝一番' : '今週中',
-          aim: '未完了タスクの抜け漏れを防止し確実に完了させるため',
-        };
-      });
+      const parsed = JSON.parse(jsonRaw);
 
-      // 4. マインドマップ構造
+      const summaryPoints = Array.isArray(parsed.summaryPoints) && parsed.summaryPoints.length > 0
+        ? parsed.summaryPoints
+        : ['本日の業務報告を記録しました'];
+
+      const tasks = Array.isArray(parsed.tasks) && parsed.tasks.length > 0
+        ? parsed.tasks.map((t) => ({
+            title: String(t.title || '').trim(),
+            priority: t.priority === '高' ? '高' : '中',
+            reason: String(t.reason || '').trim(),
+          }))
+        : [{
+            title: '本日の報告内容に関する上長・関係者への共有確認',
+            priority: '中',
+            reason: '明示的な残タスクがないため標準フォロー項目を設定',
+          }];
+
+      const actions = Array.isArray(parsed.actions) && parsed.actions.length > 0
+        ? parsed.actions.map((a) => ({
+            action: String(a.action || '').trim(),
+            timing: String(a.timing || '翌営業日').trim(),
+            aim: String(a.aim || '').trim(),
+          }))
+        : [{
+            action: '本日の商談・業務記録の社内共有と次回予定の確認',
+            timing: '翌営業日 午前中',
+            aim: '対応漏れを防ぎ円滑にフォローするため',
+          }];
+
+      const mmSummary = (parsed.mindmapNodes?.summary?.length ? parsed.mindmapNodes.summary : summaryPoints)
+        .slice(0, 3)
+        .map((s) => truncateLabel(s, 23));
+
+      const mmTasks = (parsed.mindmapNodes?.tasks?.length
+        ? parsed.mindmapNodes.tasks.slice(0, 3).map((s, idx) => {
+            const p = tasks[idx]?.priority || '中';
+            const clean = String(s).replace(/^\[(高|中)\]\s*/, '');
+            return `[${p}] ${truncateLabel(clean, 19)}`;
+          })
+        : tasks.slice(0, 3).map((t) => `[${t.priority}] ${truncateLabel(t.title, 19)}`));
+
+      const mmActions = (parsed.mindmapNodes?.actions?.length
+        ? parsed.mindmapNodes.actions.slice(0, 3).map((s) => truncateLabel(s, 23))
+        : actions.slice(0, 3).map((a) => truncateLabel(`${a.timing}：${a.action}`, 23)));
+
       const todayLabel = new Date().toLocaleDateString('ja-JP', { month: 'short', day: 'numeric' }) + ' 日報';
       const mindmap = {
         root: todayLabel,
@@ -99,17 +203,17 @@
           {
             label: '実施・報告要約',
             color: '#2563eb',
-            items: summaryPoints.slice(0, 3).map((s) => (s.length > 24 ? s.slice(0, 24) + '…' : s)),
+            items: mmSummary,
           },
           {
             label: '未完了タスク',
             color: '#d97706',
-            items: tasks.slice(0, 3).map((t) => `[${t.priority}] ` + (t.title.length > 20 ? t.title.slice(0, 20) + '…' : t.title)),
+            items: mmTasks,
           },
           {
             label: '次のアクション',
             color: '#059669',
-            items: actions.slice(0, 3).map((a) => a.timing + '：' + (a.action.length > 18 ? a.action.slice(0, 18) + '…' : a.action)),
+            items: mmActions,
           },
         ],
       };
@@ -145,12 +249,18 @@
       return lines.join('\n');
     }
 
-    function buildDocumentText(result, includeMermaid) {
+    function sanitizeSingleLine(val) {
+      return String(val || '').replace(/[\r\n]+/g, ' ');
+    }
+
+    function buildDocumentText(result, includeMermaid, visitTarget = '', interviewer = '') {
       if (!result) return '';
       const nowStr = formatDateTimeTitle();
       let doc = `====================================\n`;
       doc += `業務日報（作成日時：${nowStr}）\n`;
-      doc += `====================================\n\n`;
+      doc += `====================================\n`;
+      doc += `訪問先：${sanitizeSingleLine(visitTarget).trim()}\n`;
+      doc += `面談者：${sanitizeSingleLine(interviewer).trim()}\n\n`;
 
       doc += `■ 1. 本日の業務要約\n`;
       result.summaryPoints.forEach((p) => { doc += `・${p}\n`; });
@@ -175,6 +285,36 @@
       doc += `\n------------------------------------\n`;
       doc += `【音声入力メモ原文】\n${result.rawText}\n`;
       return doc;
+    }
+
+    // 訪問先・面談者の入力値を出力ドキュメント内のヘッダー行と同期する（本文の手動編集を維持）
+    function syncVisitFieldsInDocText(currentText, nextVisit, nextInterviewer, trimValues = false) {
+      if (!currentText) return currentText;
+      const vStr = trimValues ? sanitizeSingleLine(nextVisit).trim() : sanitizeSingleLine(nextVisit);
+      const iStr = trimValues ? sanitizeSingleLine(nextInterviewer).trim() : sanitizeSingleLine(nextInterviewer);
+      const visitLine = `訪問先：${vStr}`;
+      const interviewerLine = `面談者：${iStr}`;
+
+      let updated = currentText;
+      const hasVisitLine = /^訪問先：.*$/m.test(updated);
+      const hasInterviewerLine = /^面談者：.*$/m.test(updated);
+
+      if (hasVisitLine) {
+        updated = updated.replace(/^訪問先：.*$/m, () => visitLine);
+      }
+      if (hasInterviewerLine) {
+        updated = updated.replace(/^面談者：.*$/m, () => interviewerLine);
+      }
+
+      if (!hasVisitLine && !hasInterviewerLine) {
+        updated = `${visitLine}\n${interviewerLine}\n\n` + updated;
+      } else if (!hasVisitLine && hasInterviewerLine) {
+        updated = updated.replace(/^面談者：.*$/m, (m) => `${visitLine}\n${m}`);
+      } else if (hasVisitLine && !hasInterviewerLine) {
+        updated = updated.replace(/^訪問先：.*$/m, (m) => `${m}\n${interviewerLine}`);
+      }
+
+      return updated;
     }
 
     // タッチ＆マウスドラッグ＆ピンチズーム対応マインドマップSVG
@@ -351,13 +491,18 @@
       const [inputText, setInputText] = useState('');
       const [interimText, setInterimText] = useState('');
       const [isRecording, setIsRecording] = useState(false);
+      const [isAnalyzing, setIsAnalyzing] = useState(false);
       const [activeTab, setActiveTab] = useState('input'); // input | doc | map | tasks
       const [result, setResult] = useState(null);
+      const [visitTarget, setVisitTarget] = useState('');
+      const [interviewer, setInterviewer] = useState('');
       const [docText, setDocText] = useState('');
       const [includeMermaid, setIncludeMermaid] = useState(false);
       const [toast, setToast] = useState('');
 
-      // Google OAuth / Drive states
+      // API Key & Google OAuth / Drive states
+      const [geminiApiKey, setGeminiApiKey] = useState(() => EMBEDDED_GEMINI_API_KEY || localStorage.getItem('nippo_gemini_api_key') || '');
+      const [showApiKeyPlain, setShowApiKeyPlain] = useState(false);
       const [clientId, setClientId] = useState(() => EMBEDDED_GOOGLE_CLIENT_ID || localStorage.getItem('nippo_google_client_id') || '');
       const [showSettings, setShowSettings] = useState(false);
       const [savingDrive, setSavingDrive] = useState(false);
@@ -369,7 +514,7 @@
 
       const showToast = (msg) => {
         setToast(msg);
-        setTimeout(() => setToast(''), 3200);
+        setTimeout(() => setToast(''), 3400);
       };
 
       const requestWakeLock = async () => {
@@ -456,27 +601,83 @@
         showToast('サンプル音声テキストを入力しました');
       };
 
-      const handleGenerate = () => {
+      const handleGenerate = async () => {
+        if (isAnalyzing) return;
+
         if (isRecording && recognitionRef.current) {
           recognitionRef.current.stop();
+          setIsRecording(false);
+          releaseWakeLock();
         }
-        const analyzed = analyzeReportText(inputText);
-        if (!analyzed) {
+
+        const combinedInput = [inputText.trim(), interimText.trim()].filter(Boolean).join('\n');
+        if (!combinedInput) {
           showToast('先に音声入力またはテキストを入力してください');
           return;
         }
-        setResult(analyzed);
-        setDocText(buildDocumentText(analyzed, includeMermaid));
-        setDriveSaveInfo(null);
-        setActiveTab('doc');
-        showToast('日報ドキュメントとマインドマップを生成しました');
+
+        const activeGeminiKey = (EMBEDDED_GEMINI_API_KEY || geminiApiKey).trim();
+        if (!activeGeminiKey) {
+          setShowSettings(true);
+          showToast('初回のみGemini APIキーを設定してください');
+          return;
+        }
+
+        setIsAnalyzing(true);
+        try {
+          const analyzed = await analyzeReportWithGemini(combinedInput, activeGeminiKey);
+          if (!analyzed) {
+            showToast('先に音声入力またはテキストを入力してください');
+            return;
+          }
+          if (interimText.trim()) {
+            setInputText(combinedInput);
+            setInterimText('');
+          }
+          setResult(analyzed);
+          setDocText(buildDocumentText(analyzed, includeMermaid, visitTarget, interviewer));
+          setDriveSaveInfo(null);
+          setActiveTab('doc');
+          showToast('Gemini AIが日報ドキュメントとマップを生成しました');
+        } catch (err) {
+          showToast(err.message || 'AI要約の生成中にエラーが発生しました');
+        } finally {
+          setIsAnalyzing(false);
+        }
       };
 
-      useEffect(() => {
-        if (result) {
-          setDocText(buildDocumentText(result, includeMermaid));
+      const handleVisitTargetChange = (val) => {
+        setVisitTarget(val);
+        setDocText((prev) => syncVisitFieldsInDocText(prev, val, interviewer, false));
+      };
+
+      const handleInterviewerChange = (val) => {
+        setInterviewer(val);
+        setDocText((prev) => syncVisitFieldsInDocText(prev, visitTarget, val, false));
+      };
+
+      const handleDocTextChange = (val) => {
+        setDocText(val);
+        const visitMatch = val.match(/^訪問先：(.*)$/m);
+        if (visitMatch) {
+          setVisitTarget(visitMatch[1]);
         }
-      }, [includeMermaid]);
+        const interviewerMatch = val.match(/^面談者：(.*)$/m);
+        if (interviewerMatch) {
+          setInterviewer(interviewerMatch[1]);
+        }
+      };
+
+      const handleMermaidToggle = (checked) => {
+        setIncludeMermaid(checked);
+        if (result) {
+          setDocText(buildDocumentText(result, checked, visitTarget, interviewer));
+        }
+      };
+
+      const getExportDocumentText = () => {
+        return syncVisitFieldsInDocText(docText, visitTarget, interviewer, true);
+      };
 
       // Google Drive 保存実処理（初回のみ「日報生成」フォルダ作成、2回目以降は再利用）
       const uploadReportToDrive = async (accessToken) => {
@@ -519,6 +720,7 @@
             mimeType: 'application/vnd.google-apps.document',
           };
 
+          const finalTextToSave = getExportDocumentText();
           const boundary = 'nippo_multipart_boundary_' + Date.now();
           const multipartBody =
             `--${boundary}\r\n` +
@@ -526,7 +728,7 @@
             `${JSON.stringify(metadata)}\r\n` +
             `--${boundary}\r\n` +
             `Content-Type: text/plain; charset=UTF-8\r\n\r\n` +
-            `${docText}\r\n` +
+            `${finalTextToSave}\r\n` +
             `--${boundary}--`;
 
           const fileRes = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink', {
@@ -596,23 +798,31 @@
       };
 
       const handleNativeShare = async () => {
+        const shareText = getExportDocumentText();
         if (navigator.share) {
           try {
             await navigator.share({
               title: `業務日報 ${formatDateTimeTitle()}`,
-              text: docText,
+              text: shareText,
             });
           } catch (_) {}
         } else {
-          navigator.clipboard.writeText(docText);
+          navigator.clipboard.writeText(shareText);
           showToast('全文をクリップボードにコピーしました');
         }
+      };
+
+      const saveGeminiApiKey = (val) => {
+        setGeminiApiKey(val);
+        localStorage.setItem('nippo_gemini_api_key', val.trim());
       };
 
       const saveClientId = (val) => {
         setClientId(val);
         localStorage.setItem('nippo_google_client_id', val.trim());
       };
+
+      const showSettingsButton = !EMBEDDED_GOOGLE_CLIENT_ID || !EMBEDDED_GEMINI_API_KEY;
 
       return (
         <div className="min-h-screen pb-24">
@@ -623,10 +833,10 @@
                 <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold text-sm">日</div>
                 <div>
                   <h1 className="text-base font-bold text-slate-900 leading-tight">AI音声日報メーカー</h1>
-                  <p className="text-[11px] text-slate-500">話すだけで要約・タスク・Googleドライブ保存</p>
+                  <p className="text-[11px] text-slate-500">Gemini AI要約・タスク抽出・Googleドライブ保存</p>
                 </div>
               </div>
-              {!EMBEDDED_GOOGLE_CLIENT_ID && (
+              {showSettingsButton && (
                 <button
                   onClick={() => setShowSettings(!showSettings)}
                   className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100"
@@ -644,24 +854,55 @@
             </div>
           )}
 
-          {/* クライアントID設定パネル */}
+          {/* APIキー・クライアントID設定パネル */}
           {showSettings && (
             <div className="max-w-2xl mx-auto px-4 pt-3">
-              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-2.5">
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-3.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-amber-900">Google OAuth クライアントID設定</span>
+                  <span className="text-xs font-bold text-amber-900">初期設定（端末ブラウザに保存）</span>
                   <button onClick={() => setShowSettings(false)} className="text-xs text-amber-800 font-semibold">閉じる ✕</button>
                 </div>
-                <input
-                  type="text"
-                  value={clientId}
-                  onChange={(e) => saveClientId(e.target.value)}
-                  placeholder="xxxx.apps.googleusercontent.com"
-                  className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-sm"
-                />
-                <p className="text-[11px] text-amber-800 leading-relaxed">
-                  ※管理者が index.html 内の <code>EMBEDDED_GOOGLE_CLIENT_ID</code> に書き込んで公開すれば、この設定欄は自動で非表示になります。
-                </p>
+
+                {!EMBEDDED_GEMINI_API_KEY && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-amber-900">Gemini APIキー（AI要約・タスク抽出用）</label>
+                      <button
+                        type="button"
+                        onClick={() => setShowApiKeyPlain(!showApiKeyPlain)}
+                        className="text-[11px] text-amber-800 underline"
+                      >
+                        {showApiKeyPlain ? '隠す' : '表示'}
+                      </button>
+                    </div>
+                    <input
+                      type={showApiKeyPlain ? 'text' : 'password'}
+                      value={geminiApiKey}
+                      onChange={(e) => saveGeminiApiKey(e.target.value)}
+                      placeholder="AIzaSy..."
+                      className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-sm"
+                    />
+                    <p className="text-[11px] text-amber-800 leading-relaxed">
+                      ※Google AI Studioで発行したAPIキーを入力してください（このスマホ内にのみ保存されます）。
+                    </p>
+                  </div>
+                )}
+
+                {!EMBEDDED_GOOGLE_CLIENT_ID && (
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-amber-900">Google OAuth クライアントID（ドライブ保存用）</label>
+                    <input
+                      type="text"
+                      value={clientId}
+                      onChange={(e) => saveClientId(e.target.value)}
+                      placeholder="xxxx.apps.googleusercontent.com"
+                      className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-sm"
+                    />
+                    <p className="text-[11px] text-amber-800 leading-relaxed">
+                      ※管理者が index.html 内の <code>EMBEDDED_GOOGLE_CLIENT_ID</code> に書き込んで公開すれば、クライアントID欄は自動で非表示になります。
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -678,7 +919,8 @@
 
                   <button
                     onClick={toggleRecording}
-                    className={`w-24 h-24 mx-auto rounded-full flex flex-col items-center justify-center transition-all shadow-md ${
+                    disabled={isAnalyzing}
+                    className={`w-24 h-24 mx-auto rounded-full flex flex-col items-center justify-center transition-all shadow-md disabled:opacity-50 ${
                       isRecording ? 'bg-rose-600 text-white ring-8 ring-rose-100' : 'bg-indigo-600 text-white hover:bg-indigo-700'
                     }`}
                   >
@@ -706,9 +948,9 @@
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-slate-700">音声テキスト（手直し・追記もOK）</label>
                     <div className="flex gap-2">
-                      <button onClick={loadSample} className="text-xs text-indigo-600 font-semibold">サンプル入力</button>
+                      <button onClick={loadSample} disabled={isAnalyzing} className="text-xs text-indigo-600 font-semibold disabled:opacity-50">サンプル入力</button>
                       {inputText && (
-                        <button onClick={() => setInputText('')} className="text-xs text-slate-400">クリア</button>
+                        <button onClick={() => setInputText('')} disabled={isAnalyzing} className="text-xs text-slate-400 disabled:opacity-50">クリア</button>
                       )}
                     </div>
                   </div>
@@ -716,14 +958,23 @@
                     rows={6}
                     value={inputText}
                     onChange={(e) => setInputText(e.target.value)}
+                    disabled={isAnalyzing}
                     placeholder="マイクで話した内容がここに入ります。直接キーボードやスマホの音声入力で打ってもOKです。"
-                    className="w-full rounded-xl border border-slate-200 p-3 text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full rounded-xl border border-slate-200 p-3 text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-50"
                   />
                   <button
                     onClick={handleGenerate}
-                    className="w-full py-3.5 rounded-xl bg-indigo-600 text-white font-bold text-sm shadow-sm active:scale-[0.99]"
+                    disabled={isAnalyzing}
+                    className="w-full py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-bold text-sm shadow-sm active:scale-[0.99] flex items-center justify-center gap-2"
                   >
-                    ✨ 要約・タスク・日報ドキュメントを生成する
+                    {isAnalyzing ? (
+                      <>
+                        <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        <span>Gemini AIが要約・タスクを解析中…</span>
+                      </>
+                    ) : (
+                      <span>✨ AIで要約・タスク・日報ドキュメントを生成する</span>
+                    )}
                   </button>
                 </div>
               </div>
@@ -772,7 +1023,10 @@
                           📤 アプリで共有・送信
                         </button>
                         <button
-                          onClick={() => { navigator.clipboard.writeText(docText); showToast('全文をコピーしました'); }}
+                          onClick={() => {
+                            navigator.clipboard.writeText(getExportDocumentText());
+                            showToast('全文をコピーしました');
+                          }}
                           className="py-2.5 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold"
                         >
                           📋 テキスト全文コピー
@@ -780,25 +1034,56 @@
                       </div>
                     </div>
 
-                    {/* テキストドキュメント編集欄 */}
-                    <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-slate-700">出力ドキュメント（直接編集可能）</span>
-                        <label className="flex items-center gap-1.5 text-xs text-slate-600">
+                    {/* 訪問先・面談者入力＆テキストドキュメント編集欄 */}
+                    <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-4">
+                      {/* 出力ドキュメント上の任意入力テキストボックス2つ */}
+                      <div className="space-y-3 pb-3.5 border-b border-slate-100">
+                        <div className="space-y-1">
+                          <label className="block text-xs font-bold text-slate-700">
+                            訪問先（任意）
+                          </label>
                           <input
-                            type="checkbox"
-                            checked={includeMermaid}
-                            onChange={(e) => setIncludeMermaid(e.target.checked)}
+                            type="text"
+                            value={visitTarget}
+                            onChange={(e) => handleVisitTargetChange(e.target.value)}
+                            placeholder="例：株式会社四国商事"
+                            className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                           />
-                          Mermaid記法を含める
-                        </label>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="block text-xs font-bold text-slate-700">
+                            面談者（任意）
+                          </label>
+                          <input
+                            type="text"
+                            value={interviewer}
+                            onChange={(e) => handleInterviewerChange(e.target.value)}
+                            placeholder="例：営業部 佐藤課長"
+                            className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          />
+                        </div>
                       </div>
-                      <textarea
-                        rows={15}
-                        value={docText}
-                        onChange={(e) => setDocText(e.target.value)}
-                        className="w-full rounded-xl border border-slate-200 p-3 font-mono text-xs leading-relaxed text-slate-800"
-                      />
+
+                      {/* 出力ドキュメント */}
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-slate-700">出力ドキュメント（直接編集可能）</span>
+                          <label className="flex items-center gap-1.5 text-xs text-slate-600">
+                            <input
+                              type="checkbox"
+                              checked={includeMermaid}
+                              onChange={(e) => handleMermaidToggle(e.target.checked)}
+                            />
+                            Mermaid記法を含める
+                          </label>
+                        </div>
+                        <textarea
+                          rows={15}
+                          value={docText}
+                          onChange={(e) => handleDocTextChange(e.target.value)}
+                          className="w-full rounded-xl border border-slate-200 p-3 font-mono text-xs leading-relaxed text-slate-800"
+                        />
+                      </div>
                     </div>
                   </>
                 )}
